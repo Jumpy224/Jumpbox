@@ -1,0 +1,65 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libxdo-dev
+      - name: Update Rust
+        run: rustup update stable && rustup default stable
+      - name: Test
+        run: cargo test --locked
+      - name: Build
+        run: cargo build --release --locked
+      - name: Package
+        run: |
+          mkdir -p pkg/jumpbox
+          cp target/release/jumpbox assets/jumpbox.png packaging/linux/*.sh pkg/jumpbox/
+          chmod +x pkg/jumpbox/jumpbox pkg/jumpbox/*.sh
+          tar czf jumpbox-linux-x86_64.tar.gz -C pkg jumpbox
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jumpbox-linux-x86_64
+          path: jumpbox-linux-x86_64.tar.gz
+          if-no-files-found: error
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Update Rust
+        run: |
+          rustup update stable
+          rustup default stable
+      - name: Test
+        run: cargo test --locked
+      - name: Build
+        run: cargo build --release --locked
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory pkg/Jumpbox | Out-Null
+          Copy-Item target/release/jumpbox.exe pkg/Jumpbox/Jumpbox.exe
+          Copy-Item packaging/windows/README.txt pkg/Jumpbox/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jumpbox-windows-x86_64
+          path: pkg
+          if-no-files-found: error

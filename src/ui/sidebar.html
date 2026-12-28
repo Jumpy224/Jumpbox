@@ -1,0 +1,367 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-accent="green">
+<head>
+<meta charset="utf-8">
+<title>Jumpbox sidebar</title>
+<link rel="stylesheet" href="/common.css">
+<script src="/common.js"></script>
+<style>
+  input, textarea { -webkit-user-select: text; user-select: text; }
+  html, body { height: 100%; overflow: hidden; }
+  body { display: flex; background: var(--surface); border-right: 1px solid var(--border); -webkit-user-select: none; user-select: none; }
+  #rail { width: 46px; flex: none; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 0; border-right: 1px solid var(--border); }
+  #rail .icon-btn { width: 34px; height: 34px; }
+  #rail .icon-btn.on { color: var(--accent); background: var(--accent-soft); }
+  #rail .grow { flex: 1; }
+  #rail .rsep { width: 22px; height: 1px; background: var(--border); margin: 2px 0; }
+  body.collapsed #main, body.collapsed #grip { display: none; }
+  body.collapsed #rail { border-right: 0; }
+  #grip { position: fixed; top: 0; right: 0; width: 6px; height: 100%; cursor: col-resize; z-index: 10; touch-action: none; }
+  #grip:hover, #grip.drag { background: linear-gradient(90deg, transparent 2px, var(--accent) 2px, var(--accent) 4px, transparent 4px); }
+  body.resizing, body.resizing * { cursor: col-resize !important; user-select: none; }
+  #main { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+  header { display: flex; align-items: center; gap: 8px; padding: 12px 12px 8px 14px; flex: none; }
+  header h2 { margin: 0; font-size: 14px; font-weight: 600; flex: 1; }
+  .tools { padding: 0 12px 8px; display: flex; gap: 6px; flex: none; }
+  .tools input { flex: 1; min-width: 0; }
+  #content { flex: 1; overflow-y: auto; padding: 0 6px 12px; }
+  .row {
+    display: flex; align-items: center; gap: 10px; padding: 7px 8px; border-radius: 8px; min-height: 36px;
+  }
+  .row:hover { background: var(--hover); }
+  .row.active { background: var(--active); }
+  .row .txt { flex: 1; min-width: 0; }
+  .row .t { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row .u { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .row .acts { display: none; gap: 2px; }
+  .row:hover .acts { display: flex; }
+  .row .acts .icon-btn { width: 26px; height: 26px; }
+  .row .acts svg { width: 14px; height: 14px; }
+  .group { font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); padding: 12px 8px 4px; display: flex; align-items: center; gap: 6px; }
+  .empty { color: var(--muted); padding: 24px 12px; text-align: center; }
+  .foot { padding: 10px 12px; border-top: 1px solid var(--border); display: flex; gap: 6px; flex-wrap: wrap; flex: none; }
+  form.edit { display: flex; flex-direction: column; gap: 6px; padding: 8px; background: var(--bg2); border-radius: 8px; margin: 4px 0; }
+  form.edit .btns { display: flex; gap: 6px; justify-content: flex-end; }
+  .status { font-size: 11.5px; color: var(--muted); }
+  .status.done { color: var(--ok); }
+  .status.failed { color: var(--bad); }
+  .ghead { font-weight: 600; }
+  .gdot { width: 10px; height: 10px; border-radius: 50%; background: var(--gc); flex: none; margin: 0 3px; }
+  .row.ing { margin-left: 14px; }
+  /* shield */
+  .card { background: var(--bg2); border-radius: 12px; padding: 12px; margin: 4px 4px 10px; }
+  .big { font-size: 30px; font-weight: 650; letter-spacing: -.02em; }
+  .line { display: flex; align-items: center; gap: 10px; padding: 8px 0; }
+  .line .txt { flex: 1; min-width: 0; }
+  .line .txt > div, .line .txt > small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .line .txt > small.clamp { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .line small { display: block; color: var(--muted); font-size: 11.5px; }
+  .hero { display: flex; align-items: center; gap: 12px; }
+  .hero svg { width: 34px; height: 34px; color: var(--accent); }
+  .hero.off svg { color: var(--muted); }
+  textarea#notes { flex: 1; margin: 0 12px 12px; resize: none; line-height: 1.55; font-family: ui-monospace, "Cascadia Mono", Consolas, "DejaVu Sans Mono", monospace; font-size: 12.5px; }
+  input[type=search] { -webkit-appearance: none; }
+</style>
+</head>
+<body>
+  <nav id="rail">
+    <button class="icon-btn" id="collapse" title="Collapse sidebar"></button>
+    <div class="rsep"></div>
+    <button class="icon-btn" data-panel="tabs" title="Tabs"></button>
+    <button class="icon-btn" data-panel="bookmarks" title="Bookmarks (Ctrl+B)"></button>
+    <button class="icon-btn" data-panel="history" title="History (Ctrl+H)"></button>
+    <button class="icon-btn" data-panel="downloads" title="Downloads (Ctrl+J)"></button>
+    <button class="icon-btn" data-panel="shield" title="Ad blocker"></button>
+    <button class="icon-btn" data-panel="notes" title="Notes"></button>
+    <div class="grow"></div>
+    <button class="icon-btn" id="settings" title="Settings (Ctrl+,)"></button>
+    <button class="icon-btn" id="close" title="Close sidebar"></button>
+  </nav>
+  <div id="main"></div>
+  <div id="grip" title="Drag to resize"></div>
+
+<script>
+(() => {
+  const ICONS = { tabs: 'tabs', bookmarks: 'bookmark', history: 'history', downloads: 'download', shield: 'shield', notes: 'notes' };
+  const TITLES = { tabs: 'Tabs', bookmarks: 'Bookmarks', history: 'History', downloads: 'Downloads', shield: 'Ad blocker', notes: 'Notes' };
+  $$('#rail [data-panel]').forEach(b => {
+    b.innerHTML = icon(ICONS[b.dataset.panel]);
+    b.onclick = () => {
+      // Clicking the panel that's already open collapses to the rail (like VS Code / Edge).
+      if (!S.collapsed && S.panel === b.dataset.panel) send({ cmd: 'collapse', on: true });
+      else send({ cmd: 'panel', panel: b.dataset.panel });
+    };
+  });
+  $('#collapse').onclick = () => send({ cmd: 'collapse', on: !S.collapsed });
+
+  // Drag the right edge to resize.
+  const grip = $('#grip');
+  let dragging = false, pendingW = 0, rafId = 0;
+  grip.addEventListener('pointerdown', e => {
+    dragging = true;
+    grip.setPointerCapture(e.pointerId);
+    grip.classList.add('drag');
+    document.body.classList.add('resizing');
+    e.preventDefault();
+  });
+  grip.addEventListener('pointermove', e => {
+    if (!dragging) return;
+    pendingW = Math.max(220, Math.min(700, Math.round(e.clientX + 3)));
+    if (!rafId) rafId = requestAnimationFrame(() => { rafId = 0; send({ cmd: 'resize', w: pendingW }); });
+  });
+  const endDrag = e => {
+    if (!dragging) return;
+    dragging = false;
+    grip.classList.remove('drag');
+    document.body.classList.remove('resizing');
+    if (pendingW) send({ cmd: 'resize', w: pendingW });
+  };
+  grip.addEventListener('pointerup', endDrag);
+  grip.addEventListener('pointercancel', endDrag);
+  grip.addEventListener('dblclick', () => send({ cmd: 'resize', w: 320 }));
+  $('#settings').innerHTML = icon('settings');
+  $('#settings').onclick = () => send({ cmd: 'settings' });
+  $('#close').innerHTML = icon('x');
+  $('#close').onclick = () => send({ cmd: 'close' });
+
+  let S = {};
+  let panel = '';
+  let editing = null;      // bookmark id being edited
+  let bmFilter = '';
+  let notesTimer = 0;
+  let histTimer = 0;
+  const main = $('#main');
+
+  function shell(title, tools, foot) {
+    main.innerHTML = `<header><h2>${esc(title)}</h2></header>${tools ? `<div class="tools">${tools}</div>` : ''}<div id="content"></div>${foot ? `<div class="foot">${foot}</div>` : ''}`;
+  }
+
+  function dayLabel(ts) {
+    const d = new Date(ts * 1000), now = new Date();
+    const start = x => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+    const diff = Math.round((start(now) - start(d)) / 86400000);
+    if (diff === 0) return 'Today';
+    if (diff === 1) return 'Yesterday';
+    return d.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
+  }
+  const timeOf = ts => new Date(ts * 1000).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+
+  // ---------------------------------------------------------------- panels
+  const R = {};
+
+  R.tabs = (first) => {
+    if (first) shell('Tabs', '', `<button class="btn" id="nt">${icon('plus')} New tab</button>`);
+    let last = null;
+    const groups = new Map((S.groups || []).map(g => [g.id, g]));
+    $('#content').innerHTML = (S.tabs || []).map(t => {
+      const g = groups.get(t.group);
+      const head = g && t.group !== last
+        ? `<div class="row ghead gc-${esc(g.color)}" data-group="${g.id}"><span class="gdot"></span><div class="txt"><div class="t">${esc(g.name || 'Unnamed group')}</div></div><span class="u">${g.collapsed ? g.count + ' hidden' : ''}</span></div>` : '';
+      last = t.group;
+      return head + (t.hidden ? '' : `
+      <div class="row ${g ? 'ing' : ''} ${t.active ? 'active' : ''}" data-id="${t.id}">
+        ${t.internal ? icon(t.private ? 'private' : 'bolt', 'fav') : t.noIcon ? icon('globe', 'fav') : favImg(t.favicon || favUrl(t.url))}
+        <div class="txt"><div class="t">${t.pinned ? '📌 ' : ''}${esc(t.title)}</div> <div class="u">${t.session ? esc(t.session.name) + ' · ' : ''}${esc(t.url)}</div></div>
+        <div class="acts"><button class="icon-btn" data-act="close" title="Close">${icon('x')}</button></div>
+      </div>`);
+    }).join('');
+    const nt = $('#nt'); if (nt) nt.onclick = () => send({ cmd: 'key', k: 'C-t' });
+  };
+
+  R.bookmarks = (first) => {
+    if (first) {
+      shell('Bookmarks', `<input type="search" id="bmq" placeholder="Search bookmarks" value="${esc(bmFilter)}">`,
+        `<button class="btn primary" id="addbm">${icon('star')} Bookmark this page</button>`);
+      $('#bmq').oninput = e => { bmFilter = e.target.value; R.bookmarks(false); };
+    }
+    const cur = S.current || {};
+    const add = $('#addbm');
+    if (add) {
+      const already = (S.bookmarks || []).some(b => b.url === cur.url);
+      add.disabled = !cur.bookmarkable || already;
+      add.style.opacity = add.disabled ? .5 : 1;
+      add.innerHTML = already ? `${icon('check')} Bookmarked` : `${icon('star')} Bookmark this page`;
+      add.onclick = () => send({ cmd: 'add_bookmark', url: cur.url, title: cur.title, folder: '' });
+    }
+    const q = bmFilter.toLowerCase();
+    const items = (S.bookmarks || []).filter(b => !q || b.title.toLowerCase().includes(q) || b.url.toLowerCase().includes(q));
+    if (!items.length) { $('#content').innerHTML = `<div class="empty">${q ? 'No matches.' : 'No bookmarks yet.<br>Press Ctrl+D on any page.'}</div>`; return; }
+    const groups = {};
+    items.forEach(b => (groups[b.folder || ''] = groups[b.folder || ''] || []).push(b));
+    const names = Object.keys(groups).sort((a, b) => a === '' ? -1 : b === '' ? 1 : a.localeCompare(b));
+    $('#content').innerHTML = names.map(n => `
+      <div class="group">${icon(n ? 'folder' : 'star')} ${esc(n || 'Bookmarks bar')}</div>
+      ${groups[n].map(b => editing === b.id ? `
+        <form class="edit" data-id="${b.id}">
+          <input name="title" value="${esc(b.title)}" placeholder="Name">
+          <input name="url" value="${esc(b.url)}" placeholder="URL">
+          <input name="folder" value="${esc(b.folder)}" placeholder="Folder (empty = bookmarks bar)" list="folders">
+          <div class="btns"><button type="button" class="btn" data-act="cancel">Cancel</button><button class="btn primary">Save</button></div>
+        </form>` : `
+        <div class="row" data-url="${esc(b.url)}" data-id="${b.id}" title="${esc(b.url)}">
+          ${favImg(favUrl(b.url))}
+          <div class="txt"><div class="t">${esc(b.title)}</div><div class="u">${esc(hostOf(b.url))}</div></div>
+          <div class="acts">
+            <button class="icon-btn" data-act="edit" title="Edit">${icon('edit')}</button>
+            <button class="icon-btn" data-act="delete" title="Delete">${icon('trash')}</button>
+          </div>
+        </div>`).join('')}`).join('') +
+      `<datalist id="folders">${names.filter(Boolean).map(n => `<option value="${esc(n)}">`).join('')}</datalist>`;
+    const f = $('form.edit');
+    if (f) {
+      const el = n => f.elements.namedItem(n);
+      el('title').focus();
+      f.onsubmit = e => {
+        e.preventDefault();
+        send({ cmd: 'edit_bookmark', id: +f.dataset.id, title: el('title').value, url: el('url').value, folder: el('folder').value });
+        editing = null;
+      };
+    }
+  };
+
+  R.history = (first) => {
+    if (first) {
+      shell('History', `<input type="search" id="hq" placeholder="Search history" value="${esc(S.query || '')}">`,
+        `<button class="btn danger" id="clearh">${icon('trash')} Clear history</button>`);
+      $('#hq').oninput = e => { clearTimeout(histTimer); histTimer = setTimeout(() => send({ cmd: 'history_query', q: e.target.value }), 120); };
+      $('#clearh').onclick = async () => { if (await ask('Clear all browsing history?', 'Clear history')) send({ cmd: 'clear', what: 'history' }); };
+    }
+    const items = S.history || [];
+    if (!items.length) { $('#content').innerHTML = `<div class="empty">${S.query ? 'No matches.' : 'Nothing here yet.'}</div>`; return; }
+    let last = '', html = '';
+    for (const h of items) {
+      const day = dayLabel(h.last_visit);
+      if (day !== last) { html += `<div class="group">${esc(day)}</div>`; last = day; }
+      html += `<div class="row" data-url="${esc(h.url)}" title="${esc(h.url)}">
+        ${favImg(favUrl(h.url))}
+        <div class="txt"><div class="t">${esc(h.title || h.url)}</div><div class="u">${timeOf(h.last_visit)} · ${esc(hostOf(h.url))}${h.visits > 1 ? ` · ${h.visits} visits` : ''}</div></div>
+        <div class="acts"><button class="icon-btn" data-act="forget" title="Remove from history">${icon('x')}</button></div>
+      </div>`;
+    }
+    $('#content').innerHTML = html;
+  };
+
+  R.downloads = (first) => {
+    if (first) {
+      shell('Downloads', '', `<button class="btn" id="opendir">${icon('folder')} Open folder</button><button class="btn" id="cleard">Clear list</button>`);
+      $('#opendir').onclick = () => send({ cmd: 'open_download_dir' });
+      $('#cleard').onclick = () => send({ cmd: 'clear', what: 'downloads' });
+    }
+    const items = S.downloads || [];
+    if (!items.length) { $('#content').innerHTML = `<div class="empty">No downloads yet.<br><span class="muted">${esc(S.dir || '')}</span></div>`; return; }
+    $('#content').innerHTML = items.map(d => {
+      const st = d.status === 'progress' ? '<span class="spinner"></span>' : icon(d.status === 'done' ? 'check' : 'x');
+      const label = d.status === 'progress' ? 'Downloading…' : d.status === 'done' ? 'Done' : 'Failed';
+      return `<div class="row" data-id="${d.id}" title="${esc(d.path)}">
+        ${st}
+        <div class="txt"><div class="t">${esc(d.file_name || d.url)}</div><div class="u"><span class="status ${d.status}">${label}</span> · ${esc(hostOf(d.url))}</div></div>
+        <div class="acts">
+          ${d.status === 'done' ? `<button class="icon-btn" data-act="open" title="Open">${icon('open')}</button>` : ''}
+          <button class="icon-btn" data-act="show" title="Show in folder">${icon('folder')}</button>
+        </div></div>`;
+    }).join('');
+  };
+
+  R.shield = (first) => {
+    if (first) shell('Ad blocker', '', '');
+    const s = S.shield || {};
+    const off = !s.enabled || s.allowlisted;
+    $('#content').innerHTML = `
+      <div class="card">
+        <div class="hero ${off ? 'off' : ''}">${icon(off ? 'shieldOff' : 'shield')}
+          <div><div class="big">${s.web ? fmtNum(s.blocked) : '—'}</div><div class="muted">blocked on this page</div></div>
+        </div>
+      </div>
+      <div class="card">
+        <div class="line"><div class="txt"><div>Ad blocker</div><small>${s.enabled ? 'All sites' : 'Off'}</small></div>
+          <label class="switch"><input type="checkbox" id="g" ${s.enabled ? 'checked' : ''}><span></span></label></div>
+        <div class="line" title="${s.web && s.site ? esc(s.site) : ''}"><div class="txt"><div>This site</div><small>${s.web && s.site ? esc(s.site) : 'Not a website'}</small></div>
+          <label class="switch"><input type="checkbox" id="site" ${s.web && !s.allowlisted ? 'checked' : ''} ${!s.web || !s.enabled ? 'disabled' : ''}><span></span></label></div>
+        <div class="line" title="Cosmetic filtering: hides the empty boxes ads leave behind"><div class="txt"><div>Hide ad gaps</div><small>Empty boxes</small></div>
+          <label class="switch"><input type="checkbox" id="cos" ${s.cosmetic ? 'checked' : ''} ${!s.enabled ? 'disabled' : ''}><span></span></label></div>
+      </div>
+      <div class="card">
+        <div class="line" title="${esc(s.status || '')}"><div class="txt"><div>${fmtNum(s.total)} blocked in total</div><small class="clamp">${fmtNum(s.rules)} rules · ${esc(s.status || '')}</small></div></div>
+        ${s.countsAll ? '' : '<p class="muted" style="margin:4px 0 8px;font-size:11.5px">Counts scripts, images and frames. Background requests are blocked too, but WebKit doesn\'t report them.</p>'}
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button class="btn" id="upd" ${s.updating ? 'disabled' : ''}>${s.updating ? '<span class="spinner"></span> Updating…' : icon('reload') + ' Update lists'}</button>
+          <button class="btn" id="cfg">${icon('settings')} Filter lists…</button>
+        </div>
+      </div>`;
+    $('#g').onchange = () => send({ cmd: 'shield_global' });
+    $('#site').onchange = () => send({ cmd: 'shield_site' });
+    $('#cos').onchange = () => send({ cmd: 'shield_cosmetic' });
+    $('#upd').onclick = () => send({ cmd: 'shield_update' });
+    $('#cfg').onclick = () => send({ cmd: 'settings' });
+  };
+
+  R.notes = (first) => {
+    if (first) {
+      main.innerHTML = `<header><h2>Notes</h2><span class="muted" id="saved" style="font-size:11.5px"></span></header><textarea id="notes" placeholder="Scratchpad — saved automatically."></textarea>`;
+      const ta = $('#notes');
+      ta.oninput = () => {
+        $('#saved').textContent = 'Saving…';
+        clearTimeout(notesTimer);
+        notesTimer = setTimeout(() => { send({ cmd: 'notes', text: ta.value }); $('#saved').textContent = 'Saved'; }, 400);
+      };
+      window.__jumpboxNoKeys = false;
+    }
+    if (typeof S.notes === 'string') $('#notes').value = S.notes;
+  };
+
+  // ---------------------------------------------------------------- events
+  main.addEventListener('click', e => {
+    const row = e.target.closest('.row');
+    const act = e.target.closest('[data-act]')?.dataset.act;
+    if (act === 'cancel') { editing = null; R.bookmarks(false); return; }
+    if (!row) return;
+    if (panel === 'tabs') {
+      if (row.dataset.group) { send({ cmd: 'group_toggle', id: +row.dataset.group }); return; }
+      if (act === 'close') send({ cmd: 'close_tab', id: +row.dataset.id });
+      else send({ cmd: 'select_tab', id: +row.dataset.id });
+      return;
+    }
+    if (panel === 'downloads') {
+      if (act === 'open') send({ cmd: 'open_download', id: +row.dataset.id });
+      else send({ cmd: 'show_download', id: +row.dataset.id });
+      return;
+    }
+    if (act === 'edit') { editing = +row.dataset.id; R.bookmarks(false); return; }
+    if (act === 'delete') { send({ cmd: 'delete_bookmark', id: +row.dataset.id }); return; }
+    if (act === 'forget') { send({ cmd: 'delete_history', url: row.dataset.url }); return; }
+    if (row.dataset.url) send({ cmd: 'open', url: row.dataset.url, newTab: e.ctrlKey || e.metaKey });
+  });
+  main.addEventListener('auxclick', e => {
+    const row = e.target.closest('.row');
+    if (e.button !== 1 || !row) return;
+    if (row.dataset.group) return;
+    if (panel === 'tabs') send({ cmd: 'close_tab', id: +row.dataset.id });
+    else if (row.dataset.url) send({ cmd: 'open', url: row.dataset.url, newTab: true });
+  });
+
+  window.jumpbox = {
+    update(s) {
+      // Notes are only sent when the panel opens, keep what we have otherwise.
+      if (s.panel === 'notes' && typeof s.notes !== 'string') delete s.notes;
+      S = s;
+      applyLook(s);
+      const wasCollapsed = document.body.classList.contains('collapsed');
+      document.body.classList.toggle('collapsed', !!s.collapsed);
+      const c = $('#collapse');
+      c.innerHTML = icon(s.collapsed ? 'expand' : 'collapse');
+      c.title = s.collapsed ? 'Expand sidebar' : 'Collapse sidebar';
+      const first = s.panel !== panel || (wasCollapsed && !s.collapsed);
+      panel = s.panel;
+      $$('#rail [data-panel]').forEach(b => b.classList.toggle('on', !s.collapsed && b.dataset.panel === panel));
+      if (s.collapsed) return;
+      // Don't clobber a half-typed search box or an open edit form.
+      if (!first && panel === 'bookmarks' && editing !== null) return;
+      (R[panel] || R.bookmarks)(first);
+    },
+  };
+  document.addEventListener('contextmenu', e => { if (!e.target.closest('input,textarea')) e.preventDefault(); });
+  send({ cmd: 'ready' });
+})();
+</script>
+</body>
+</html>

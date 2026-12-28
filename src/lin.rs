@@ -1,0 +1,317 @@
+//! Linux / WebKitGTK specific helpers.
+
+use webkit2gtk::{CacheModel, CookieAcceptPolicy, CookieManagerExt, WebContextExt, WebViewExt, WebsiteDataManagerExt};
+use wry::{WebView, WebViewExtUnix};
+
+/// WebKitGTK defaults to rejecting third-party cookies, which breaks embedded apps such
+/// as SharePoint inside Teams. Applies to the webview's context (shared, or the private
+/// tab's own ephemeral one).
+pub fn apply_cookie_policy(wv: &WebView, allow_third_party: bool) {
+    if let Some(dm) = wv.webview().website_data_manager() {
+        if let Some(cm) = dm.cookie_manager() {
+            cm.set_accept_policy(if allow_third_party {
+                CookieAcceptPolicy::Always
+            } else {
+                CookieAcceptPolicy::NoThirdParty
+            });
+        }
+    }
+}
+
+/// "Document browser" keeps much smaller in-memory caches than WebKit's default
+/// "web browser" model (fewer decoded images / back-forward pages held per process).
+pub fn use_lean_caches(wv: &WebView) {
+    if let Some(ctx) = wv.webview().context() {
+        ctx.set_cache_model(CacheModel::DocumentBrowser);
+    }
+}
+
+/// (playing audio, muted)
+pub fn audio_state(wv: &WebView) -> (bool, bool) {
+    let v = wv.webview();
+    (v.is_playing_audio(), v.is_muted())
+}
+
+pub fn set_muted(wv: &WebView, muted: bool) {
+    wv.webview().set_is_muted(muted);
+}
+
+// ---------------------------------------------------------------- downloads
+
+use crate::UserEvent;
+use std::cell::{Cell, RefCell};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use tao::event_loop::EventLoopProxy;
+use webkit2gtk::glib::{self, prelude::*};
+use webkit2gtk::{
+    DownloadExt, PolicyDecisionExt, PolicyDecisionType, ResponsePolicyDecision, ResponsePolicyDecisionExt,
+    URIRequestExt, URIResponseExt,
+};
+
+const DL_MARK: &str = "jumpbox-downloads";
+
+/// Handle downloads for the webview's context. Registered once per context (the shared
+/// one, plus each private tab's own), so a download fires exactly one handler.
+///
+/// For downloads that come from a page response, WebKitGTK picks the destination itself
+/// (the XDG Downloads folder) before `decide-destination` reaches us. So downloads are
+/// tracked from `created-destination`, and a finished file is moved if the user chose a
+/// different download folder.
+pub fn watch_downloads(wv: &WebView, dir: Rc<RefCell<PathBuf>>, proxy: EventLoopProxy<UserEvent>) {
+    let Some(ctx) = wv.webview().context() else { return };
+    // SAFETY: the mark is only ever stored and read as a `bool` under this key.
+    unsafe {
+        if ctx.data::<bool>(DL_MARK).is_some() {
+            return;
+        }
+        ctx.set_data(DL_MARK, true);
+    }
+    ctx.connect_download_started(move |_, download| {
+        let url = download
+            .request()
+            .and_then(|r| r.uri())
+            .map(|u| u.to_string())
+            .unwrap_or_default();
+        let failed = Rc::new(Cell::new(false));
+        let announced = Rc::new(Cell::new(false));
+
+        // Where the engine does ask us (downloads without a response yet), choose directly.
+        {
+            let (dir, proxy, url, announced) = (dir.clone(), proxy.clone(), url.clone(), announced.clone());
+            download.connect_decide_destination(move |d, suggested| {
+                let name = if suggested.trim().is_empty() {
+                    crate::file_name_for(Path::new(""), &url)
+                } else {
+                    suggested.to_string()
+                };
+                let folder = dir.borrow().clone();
+                let _ = std::fs::create_dir_all(&folder);
+                let dest = crate::unique_path(&folder, &name);
+                // The GTK3 (4.1) API takes a file:// URI here, not a path.
+                if let Ok(uri) = glib::filename_to_uri(&dest, None) {
+                    d.set_destination(&uri);
+                    announced.set(true);
+                    let _ = proxy.send_event(UserEvent::DownloadStarted { url: url.clone(), path: dest });
+                }
+                true
+            });
+        }
+
+        // Otherwise announce it once the engine has created the file.
+        {
+            let (proxy, url, announced) = (proxy.clone(), url.clone(), announced.clone());
+            download.connect_created_destination(move |_, dest| {
+                if !announced.replace(true) {
+                    let path = uri_to_path(dest);
+                    let _ = proxy.send_event(UserEvent::DownloadStarted { url: url.clone(), path });
+                }
+            });
+        }
+
+        download.connect_failed({
+            let failed = failed.clone();
+            move |_, err| {
+                eprintln!("jumpbox: download failed: {err}");
+                failed.set(true);
+            }
+        });
+
+        let proxy_done = proxy.clone();
+        let dir_done = dir.clone();
+        download.connect_finished(move |d| {
+            let ok = !failed.get();
+            let mut path = d.destination().map(|dest| uri_to_path(&dest));
+            if ok {
+                if let Some(p) = path.clone() {
+                    let folder = dir_done.borrow().clone();
+                    if !folder.as_os_str().is_empty() && p.parent() != Some(folder.as_path()) {
+                        path = Some(move_into(&p, &folder).unwrap_or(p));
+                    }
+                }
+            }
+            let _ = proxy_done.send_event(UserEvent::DownloadDone { url: url.clone(), path, ok });
+        });
+    });
+}
+
+/// 4.1 reports destinations as file:// URIs; tolerate a plain path too.
+fn uri_to_path(dest: &str) -> PathBuf {
+    glib::filename_from_uri(dest).map(|(p, _)| p).unwrap_or_else(|_| PathBuf::from(dest))
+}
+
+/// Move a finished download into the chosen folder (copy + delete across filesystems).
+fn move_into(file: &Path, folder: &Path) -> Option<PathBuf> {
+    std::fs::create_dir_all(folder).ok()?;
+    let name = file.file_name()?.to_string_lossy().to_string();
+    let dest = crate::unique_path(folder, &name);
+    if std::fs::rename(file, &dest).is_err() {
+        std::fs::copy(file, &dest).ok()?;
+        let _ = std::fs::remove_file(file);
+    }
+    Some(dest)
+}
+
+/// WebKitGTK only downloads responses it can't display. Also download anything the
+/// server marks as a file (Content-Disposition with a filename), except web pages.
+pub fn download_unviewable(wv: &WebView) {
+    wv.webview().connect_decide_policy(|_, decision, kind| {
+        if kind != PolicyDecisionType::Response {
+            return false;
+        }
+        let Some(r) = decision.downcast_ref::<ResponsePolicyDecision>() else { return false };
+        let response = r.response();
+        let mime = response.as_ref().and_then(|x| x.mime_type()).map(|m| m.to_string()).unwrap_or_default();
+        let named_file = response.as_ref().and_then(|x| x.suggested_filename()).is_some();
+        if !r.is_mime_type_supported() || (named_file && mime != "text/html") {
+            decision.download();
+            return true;
+        }
+        false
+    });
+}
+
+// ---------------------------------------------------------------- ad blocking
+
+/// Keep the tab's network filter in step with the page it's showing: attached normally,
+/// detached on allowlisted sites or while the blocker is off.
+///
+/// The switch happens while WebKit is waiting for our decision on the page's response, so
+/// the new page can't request anything before it applies. (Doing it from `load-changed`
+/// alone lets the first few requests through when a tab leaves an allowlisted site.)
+pub fn filter_requests(
+    wv: &WebView,
+    tab: u64,
+    shield: Rc<RefCell<crate::shield::Shield>>,
+    net: Rc<RefCell<crate::netfilter::NetFilter>>,
+) {
+    let view = wv.webview();
+    let sync = move |v: &webkit2gtk::WebView, url: &str| {
+        if let (Ok(sh), Ok(mut n)) = (shield.try_borrow(), net.try_borrow_mut()) {
+            n.sync(tab, v, sh.wants_filter(tab, url));
+        }
+    };
+    sync(&view, &view.uri().map(|u| u.to_string()).unwrap_or_default());
+    let sync = Rc::new(sync);
+    view.connect_decide_policy({
+        let sync = sync.clone();
+        move |v, decision, kind| {
+            if kind == PolicyDecisionType::Response {
+                if let Some(r) = decision.downcast_ref::<ResponsePolicyDecision>() {
+                    if r.is_main_frame_main_resource() {
+                        if let Some(url) = r.response().and_then(|x| x.uri()) {
+                            sync(v, &url);
+                        }
+                    }
+                }
+            }
+            false // never decides anything itself
+        }
+    });
+    // Back/forward can restore a page from memory without a new response.
+    view.connect_load_changed(move |v, ev| {
+        if ev == webkit2gtk::LoadEvent::Committed {
+            sync(v, &v.uri().map(|u| u.to_string()).unwrap_or_default());
+        }
+    });
+}
+
+// ---------------------------------------------------------------- find in page
+
+/// Report how many matches each search has.
+pub fn watch_find(wv: &WebView, tab: u64, proxy: EventLoopProxy<UserEvent>) {
+    use webkit2gtk::FindControllerExt;
+    let Some(fc) = wv.webview().find_controller() else { return };
+    let p = proxy.clone();
+    fc.connect_found_text(move |_, n| {
+        let _ = p.send_event(crate::find::result_event(tab, n));
+    });
+    fc.connect_failed_to_find_text(move |_| {
+        let _ = proxy.send_event(crate::find::result_event(tab, 0));
+    });
+}
+
+pub fn find(wv: &WebView, text: &str) {
+    use webkit2gtk::{FindControllerExt, FindOptions};
+    if let Some(fc) = wv.webview().find_controller() {
+        let opts = FindOptions::CASE_INSENSITIVE | FindOptions::WRAP_AROUND;
+        fc.search(text, opts.bits(), u32::MAX);
+    }
+}
+
+pub fn find_step(wv: &WebView, forward: bool) {
+    use webkit2gtk::FindControllerExt;
+    if let Some(fc) = wv.webview().find_controller() {
+        if forward {
+            fc.search_next();
+        } else {
+            fc.search_previous();
+        }
+    }
+}
+
+pub fn find_finish(wv: &WebView) {
+    use webkit2gtk::FindControllerExt;
+    if let Some(fc) = wv.webview().find_controller() {
+        fc.search_finish();
+    }
+}
+
+// ---------------------------------------------------------------- proxy, HTTPS-only
+
+/// Route the webview's network session through the configured proxy, or back to the system
+/// settings. Certificate errors are only ever ignored for a trusted proxy on this machine.
+pub fn apply_proxy(wv: &WebView, on: bool, s: &crate::storage::Settings) {
+    use webkit2gtk::{NetworkProxyMode, NetworkProxySettings, SettingsExt, TLSErrorsPolicy};
+    let view = wv.webview();
+    if let Some(dm) = view.website_data_manager() {
+        if on {
+            let mut p = NetworkProxySettings::new(Some(&s.proxy_url), &[]);
+            dm.set_network_proxy_settings(NetworkProxyMode::Custom, Some(&mut p));
+        } else {
+            dm.set_network_proxy_settings(NetworkProxyMode::Default, None);
+        }
+        let ignore = on && s.proxy_trusted();
+        dm.set_tls_errors_policy(if ignore { TLSErrorsPolicy::Ignore } else { TLSErrorsPolicy::Fail });
+    }
+    if let Some(set) = WebViewExt::settings(&view) {
+        // Its traffic wouldn't go through the proxy.
+        if on {
+            set.set_enable_webrtc(false);
+        }
+    }
+}
+
+/// HTTPS-only: when a page that was upgraded from http can't be reached securely, hand over
+/// to the warning page instead of showing the engine's error.
+pub fn watch_https_failures(
+    wv: &WebView,
+    tab: u64,
+    shield: Rc<RefCell<crate::shield::Shield>>,
+    proxy: EventLoopProxy<UserEvent>,
+) {
+    let check = Rc::new(move |failed: &str| -> bool {
+        let Ok(sh) = shield.try_borrow() else { return false };
+        if !sh.https_only {
+            return false;
+        }
+        let Some(asked) = sh.pending_nav.get(&tab) else { return false };
+        // The same address, apart from the scheme: we upgraded it.
+        match (asked.strip_prefix("http://"), failed.strip_prefix("https://")) {
+            (Some(a), Some(f)) if a == f => {
+                let _ = proxy.send_event(UserEvent::HttpsFailed { tab, url: asked.clone() });
+                true
+            }
+            _ => false,
+        }
+    });
+    let view = wv.webview();
+    view.connect_load_failed_with_tls_errors({
+        let check = check.clone();
+        move |_, uri, _, _| check(uri)
+    });
+    view.connect_load_failed(move |_, _, uri, err| {
+        // Cancelled by the user or by another navigation isn't a failure.
+        !err.matches(webkit2gtk::NetworkError::Cancelled) && check(uri)
+    });
+}

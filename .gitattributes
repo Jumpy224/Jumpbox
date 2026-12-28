@@ -1,0 +1,4 @@
+* text=auto eol=lf
+packaging/windows/README.txt text eol=crlf
+*.png binary
+*.ico binary

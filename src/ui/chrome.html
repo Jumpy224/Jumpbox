@@ -1,0 +1,539 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-accent="green">
+<head>
+<meta charset="utf-8">
+<title>Jumpbox toolbar</title>
+<link rel="stylesheet" href="/common.css">
+<script src="/common.js"></script>
+<style>
+  input, textarea { -webkit-user-select: text; user-select: text; }
+  html, body { height: 100%; overflow: hidden; -webkit-user-select: none; user-select: none; background: var(--bg); }
+  body { display: flex; flex-direction: column; }
+
+  /* ---------- tab strip ---------- */
+  #strip { height: 38px; display: flex; align-items: flex-end; padding: 0 6px 0 6px; gap: 4px; flex: none; }
+  #tabs { display: flex; align-items: flex-end; gap: 2px; min-width: 0; flex: 0 1 auto; height: 100%; overflow: hidden; }
+  .tab {
+    position: relative; display: flex; align-items: center; gap: 7px;
+    flex: 1 1 210px; min-width: 38px; max-width: 230px; height: 32px; padding: 0 6px 0 10px;
+    border-radius: 9px 9px 0 0; color: var(--muted); font-size: 12.5px;
+  }
+  .tab:hover { background: var(--hover); color: var(--text); }
+  .tab.active { background: var(--surface); color: var(--text); }
+  .tab.active::before, .tab.active::after {
+    content: ""; position: absolute; bottom: 0; width: 9px; height: 9px; pointer-events: none;
+  }
+  .tab.active::before { left: -9px; background: radial-gradient(circle at 0 0, transparent 9px, var(--surface) 9.5px); }
+  .tab.active::after { right: -9px; background: radial-gradient(circle at 100% 0, transparent 9px, var(--surface) 9.5px); }
+  .tab .ico { width: 16px; height: 16px; display: flex; align-items: center; justify-content: center; flex: none; }
+  .tab .t { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+            mask-image: linear-gradient(90deg, #000 85%, transparent); -webkit-mask-image: linear-gradient(90deg, #000 85%, transparent); }
+  .tab .cl, .tab .aud { width: 20px; height: 20px; border-radius: 6px; display: flex; align-items: center; justify-content: center; flex: none; color: var(--muted); }
+  .tab .cl svg, .tab .aud svg { width: 13px; height: 13px; }
+  .tab .cl:hover, .tab .aud:hover { background: var(--active); color: var(--text); }
+  .tab:not(.active):not(:hover) .cl { visibility: hidden; }
+  .tab.pinned { flex: none; width: 42px; min-width: 42px; padding: 0; justify-content: center; }
+  .tab.pinned .t, .tab.pinned .cl { display: none; }
+  .tab.sleeping .ico, .tab.sleeping .t { opacity: .55; }
+  .tab.private .ico { color: var(--private); }
+  .tab.private.active { box-shadow: inset 0 2px 0 var(--private); }
+  .tab.dragging { opacity: .4; }
+  .tab.narrow .t { display: none; }
+  .tab.narrow { justify-content: center; padding: 0; }
+  .tab.narrow:not(.active) .cl { display: none; }
+  #newtab { margin-bottom: 3px; }
+  .grp { height: 22px; min-width: 22px; max-width: 150px; margin: 0 2px 5px 4px; padding: 0 8px; border-radius: 7px; flex: none;
+         font-size: 12px; line-height: 22px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .grp:hover { filter: brightness(1.15); }
+  .grp .n { opacity: .7; margin-left: 5px; }
+  .grp.drop { outline: 2px solid var(--gc); }
+  .grp .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--gc); }
+  .tab.ingroup { box-shadow: inset 0 2px 0 var(--gc); }
+  .tab.hide { display: none; }
+  .tab .ico.sess { position: relative; }
+  .tab .ico.sess::after { content: ""; position: absolute; right: -4px; bottom: -3px; width: 8px; height: 8px; border-radius: 50%;
+                          background: var(--gc); border: 1.5px solid var(--bg); }
+  #sess { font-size: 11.5px; padding: 2px 8px; border-radius: 6px; white-space: nowrap; max-width: 130px; overflow: hidden; text-overflow: ellipsis; flex: none; }
+  #proxy { height: 24px; padding: 0 9px; margin: 0 4px; border-radius: 7px; font-size: 11px; font-weight: 600; color: var(--muted); background: var(--hover); flex: none; }
+  #proxy:hover { background: var(--active); }
+  #proxy.on { color: #f0883e; background: rgba(240, 136, 62, .14); }
+  #proxy.live { color: #1c1206; background: #f0883e; }
+  body.compact #proxy:not(.on) { display: none; }
+  .tab.drop-before { box-shadow: inset 3px 0 0 var(--accent); }
+  .tab.drop-after { box-shadow: inset -3px 0 0 var(--accent); }
+
+  /* compact: only what has no other home stays */
+  body.compact #back, body.compact #fwd, body.compact #reload, body.compact #home, body.compact #star,
+  body.compact #side, body.compact .sep, body.compact #dl:not(.busy) { display: none; }
+
+  /* ---------- find bar ---------- */
+  #find { height: 42px; display: none; align-items: center; gap: 4px; padding: 0 8px 6px; background: var(--surface); flex: none; }
+  body.find #find { display: flex; }
+  #findq { width: 320px; max-width: 55%; height: 32px; }
+  #findq.none { border-color: var(--bad); }
+  #findn { color: var(--muted); font-size: 12px; min-width: 84px; padding: 0 8px; }
+
+  /* ---------- toolbar ---------- */
+  #bar {
+    height: 46px; display: flex; align-items: center; gap: 2px; padding: 0 8px;
+    background: var(--surface); flex: none;
+  }
+  body.private #bar { box-shadow: inset 0 -1px 0 var(--private); }
+  #omni {
+    flex: 1; min-width: 120px; height: 34px; margin: 0 6px; display: flex; align-items: center; gap: 4px;
+    background: var(--bg2); border: 1px solid transparent; border-radius: 10px; padding: 0 4px 0 10px;
+  }
+  #omni:focus-within { border-color: var(--accent); background: var(--bg); }
+  body.private #omni { border-color: color-mix(in srgb, var(--private) 55%, transparent); }
+  #sec { display: flex; align-items: center; color: var(--muted); }
+  #sec.secure { color: var(--ok); }
+  #sec.priv { color: var(--private); }
+  #addr {
+    flex: 1; min-width: 0; height: 100%; background: transparent; border: 0; padding: 0 4px;
+    font-size: 13.5px; border-radius: 0;
+  }
+  #addr:focus { border: 0; }
+  #zoom { height: 24px; padding: 0 8px; border-radius: 7px; font-size: 11.5px; color: var(--muted); background: var(--hover); }
+  #zoom:hover { background: var(--active); color: var(--text); }
+  #star.on { color: var(--accent); }
+  #star.on svg { fill: var(--accent); }
+  #shield.on { color: var(--accent); }
+  #shield.off { color: var(--muted); opacity: .8; }
+  .badge {
+    position: absolute; top: 1px; right: 0; min-width: 15px; height: 15px; padding: 0 4px; border-radius: 8px;
+    background: var(--accent); color: var(--on-accent, #fff); font-size: 9.5px; font-weight: 600; line-height: 15px; text-align: center;
+    pointer-events: none;
+  }
+  .badge:empty { display: none; }
+  #side.on { color: var(--accent); background: var(--accent-soft); }
+  .sep { width: 1px; height: 20px; background: var(--border); margin: 0 4px; flex: none; }
+
+  /* ---------- bookmarks bar ---------- */
+  #bmbar {
+    height: 30px; display: none; align-items: center; gap: 2px; padding: 0 8px 4px;
+    background: var(--surface); overflow-x: auto; overflow-y: hidden; flex: none; scrollbar-width: none;
+  }
+  #bmbar::-webkit-scrollbar { display: none; }
+  body.show-bm #bmbar { display: flex; }
+  .bm {
+    display: flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px; border-radius: 7px;
+    max-width: 180px; flex: none; color: var(--text); font-size: 12px;
+  }
+  .bm span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .bm:hover { background: var(--hover); }
+  .bm .fav { width: 14px; height: 14px; }
+  #bmempty { color: var(--muted); font-size: 12px; padding: 0 6px; }
+</style>
+</head>
+<body>
+  <div id="strip">
+    <div id="tabs"></div>
+    <button class="icon-btn" id="newtab" title="New tab (Ctrl+T)"></button>
+  </div>
+  <div id="bar">
+    <button class="icon-btn" id="back" title="Back (Alt+Left)"></button>
+    <button class="icon-btn" id="fwd" title="Forward (Alt+Right)"></button>
+    <button class="icon-btn" id="reload" title="Reload (F5)"></button>
+    <button class="icon-btn" id="home" title="Home (Alt+Home)"></button>
+    <div id="omni">
+      <span id="sec"></span>
+      <span id="sess" hidden></span>
+      <input id="addr" list="sugg" spellcheck="false" autocomplete="off" placeholder="Search or enter address">
+      <datalist id="sugg"></datalist>
+      <button id="zoom" title="Reset zoom" hidden></button>
+      <button class="icon-btn" id="star" title="Bookmark this page (Ctrl+D)"></button>
+    </div>
+    <button id="proxy" hidden>Proxy</button>
+    <button class="icon-btn" id="shield" title="Ad blocker"><span class="badge" id="shieldcount"></span></button>
+    <button class="icon-btn" id="dl" title="Downloads (Ctrl+J)"><span class="badge" id="dlcount"></span></button>
+    <div class="sep"></div>
+    <button class="icon-btn" id="side" title="Sidebar"></button>
+    <button class="icon-btn" id="menu" title="Menu"></button>
+  </div>
+  <div id="bmbar"></div>
+  <div id="find">
+    <input id="findq" spellcheck="false" autocomplete="off" placeholder="Find in page">
+    <span id="findn"></span>
+    <button class="icon-btn" id="findprev" title="Previous match (Shift+Enter)"></button>
+    <button class="icon-btn" id="findnext" title="Next match (Enter)"></button>
+    <button class="icon-btn" id="findx" title="Close (Esc)"></button>
+  </div>
+
+<script>
+(() => {
+  let S = null;
+  let addrDirty = false;
+  let dragId = null;
+  let suggestTimer = 0;
+  const addr = $('#addr');
+
+  const setIcon = (id, name, keepChildren) => {
+    const el = document.getElementById(id);
+    const badge = keepChildren ? el.querySelector('.badge') : null;
+    el.innerHTML = icon(name);
+    if (badge) el.appendChild(badge);
+  };
+  setIcon('newtab', 'plus');
+  setIcon('back', 'back');
+  setIcon('fwd', 'forward');
+  setIcon('reload', 'reload');
+  setIcon('home', 'home');
+  setIcon('star', 'star');
+  setIcon('shield', 'shield', true);
+  setIcon('dl', 'download', true);
+  setIcon('side', 'sidebar');
+  setIcon('menu', 'dots');
+  setIcon('findprev', 'up');
+  setIcon('findnext', 'down');
+  setIcon('findx', 'x');
+
+  function tabIcon(t) {
+    if (t.loading && !t.internal) return '<span class="spinner"></span>';
+    if (t.private && t.internal) return icon('private');
+    if (t.internal) return icon('bolt');
+    if (t.noIcon) return icon('globe');
+    return favImg(t.favicon || favUrl(t.url));
+  }
+
+  // Keyed, incremental tab strip: only tabs whose data changed are touched, so favicons
+  // aren't re-created (no flicker / re-fetch) when e.g. the blocked counter ticks.
+  const tabEls = new Map();   // id -> { el, sig, iconKey }
+  const iconKeyOf = t => (t.loading && !t.internal) ? 'spin'
+    : t.internal ? (t.private ? 'priv' : 'bolt') : t.noIcon ? 'globe' : 'fav:' + (t.favicon || favUrl(t.url));
+
+  function fillTab(rec, t) {
+    const el = rec.el;
+    const g = t.group && S.groups.find(x => x.id === t.group);
+    el.className = ['tab', g && 'ingroup', g && 'gc-' + g.color, t.hidden && 'hide', t.active && 'active', t.pinned && 'pinned', t.private && 'private', t.sleeping && 'sleeping', rec.narrow && 'narrow']
+      .filter(Boolean).join(' ');
+    el.title = t.title + (t.url ? '\n' + t.url : '') + (t.session ? '\nIsolated: ' + t.session.name : '') + (t.proxied ? '\nThrough the proxy' : '');
+    const key = iconKeyOf(t);
+    const ico = el.querySelector('.ico');
+    ico.className = 'ico' + (t.session ? ' sess gc-' + t.session.color : '');
+    if (rec.iconKey !== key) { el.querySelector('.ico').innerHTML = tabIcon(t); rec.iconKey = key; }
+    el.querySelector('.t').textContent = t.title;
+    const aud = el.querySelector('.aud');
+    aud.hidden = !(t.audible || t.muted);
+    if (!aud.hidden) { aud.innerHTML = icon(t.muted ? 'muted' : 'volume'); aud.title = (t.muted ? 'Unmute' : 'Mute') + ' tab'; }
+  }
+
+  const chipEls = new Map();  // group id -> element
+  function chip(g) {
+    let el = chipEls.get(g.id);
+    if (!el) { el = document.createElement('div'); el.dataset.group = g.id; chipEls.set(g.id, el); }
+    const sig = JSON.stringify(g);
+    if (el.dataset.sig !== sig) {
+      el.dataset.sig = sig;
+      el.className = 'grp gc-' + g.color;
+      el.innerHTML = (g.name ? esc(g.name) : '<span class="dot"></span>') + (g.collapsed ? `<span class="n">${g.count}</span>` : '');
+      el.title = `${g.name || 'Unnamed group'} (${g.count} tab${g.count === 1 ? '' : 's'})\nClick to ${g.collapsed ? 'expand' : 'collapse'}, right-click for more`;
+    }
+    return el;
+  }
+
+  function renderTabs() {
+    if (dragId !== null) return;
+    const box = $('#tabs');
+    const seen = new Set();
+    let layoutChanged = false;
+    const want = [];             // chips and tabs, in display order
+    let lastGroup = null;
+    for (const [id, c] of chipEls) if (!S.groups.some(g => g.id === id)) { c.remove(); chipEls.delete(id); layoutChanged = true; }
+    S.tabs.forEach(t => {
+      if (t.group && t.group !== lastGroup) want.push(chip(S.groups.find(g => g.id === t.group)));
+      lastGroup = t.group;
+      seen.add(t.id);
+      let rec = tabEls.get(t.id);
+      if (!rec) {
+        const el = document.createElement('div');
+        el.dataset.id = t.id;
+        el.innerHTML = `<span class="ico"></span><span class="t"></span><button class="aud" data-act="mute" hidden></button>` +
+          `<button class="cl" data-act="close" title="Close (Ctrl+W)">${icon('x')}</button>`;
+        rec = { el, sig: '', iconKey: '', narrow: false };
+        tabEls.set(t.id, rec);
+        layoutChanged = true;
+      }
+      const sig = JSON.stringify([t, t.group && S.groups.find(g => g.id === t.group)?.color]);
+      if (rec.sig !== sig) {
+        if (!rec.sig || JSON.parse(rec.sig)[0].pinned !== t.pinned || JSON.parse(rec.sig)[0].hidden !== t.hidden) layoutChanged = true;
+        fillTab(rec, t);
+        rec.sig = sig;
+      }
+      want.push(rec.el);
+    });
+    want.forEach((el, i) => {
+      if (box.children[i] !== el) { box.insertBefore(el, box.children[i] || null); layoutChanged = true; }
+    });
+    for (const [id, rec] of tabEls) {
+      if (!seen.has(id)) { rec.el.remove(); tabEls.delete(id); layoutChanged = true; }
+    }
+    if (layoutChanged) requestAnimationFrame(squeeze);
+  }
+
+  // Hide titles when tabs get very narrow.
+  function squeeze() {
+    for (const rec of tabEls.values()) {
+      const n = !rec.el.classList.contains('pinned') && !rec.el.classList.contains('hide') && rec.el.offsetWidth < 76;
+      if (n !== rec.narrow) { rec.narrow = n; rec.el.classList.toggle('narrow', n); }
+    }
+  }
+
+  function renderBar() {
+    applyLook(S);
+    document.body.classList.toggle('private', !!S.private);
+    document.body.classList.toggle('show-bm', !!S.bookmarksBar);
+    document.body.classList.toggle('compact', !!S.compact);
+    document.body.classList.toggle('find', !!S.findOpen);
+    if (!S.findOpen && findq.value) { findq.value = ''; showCount(-1); }
+    $('#dl').classList.toggle('busy', S.downloads > 0);
+
+    if (document.activeElement !== addr || !addrDirty) addr.value = S.url;
+    addr.placeholder = S.private ? 'Private tab — search or enter address' : 'Search or enter address';
+    const sec = $('#sec');
+    sec.className = '';
+    if (S.private) { sec.innerHTML = icon('private'); sec.classList.add('priv'); sec.title = 'Private tab'; }
+    else if (S.internal || !S.url) { sec.innerHTML = icon('search'); sec.title = ''; }
+    else if (S.secure) { sec.innerHTML = icon('lock'); sec.classList.add('secure'); sec.title = 'Connection is secure (HTTPS)'; }
+    else { sec.innerHTML = icon('info'); sec.title = 'Connection is not secure'; }
+
+    $('#back').disabled = !S.canBack;
+    $('#fwd').disabled = !S.canFwd;
+    const rl = $('#reload');
+    if (rl.dataset.loading !== (S.loading ? '1' : '')) rl.innerHTML = icon(S.loading ? 'x' : 'reload');
+    rl.title = S.loading ? 'Stop' : 'Reload (F5)';
+    rl.dataset.loading = S.loading ? '1' : '';
+
+    const se = $('#sess');
+    se.hidden = !S.session;
+    if (S.session) { se.textContent = S.session.name; se.className = 'g gc-' + S.session.color; se.title = 'Isolated session: its own cookies and storage'; }
+    const px = $('#proxy'), P = S.proxy;
+    px.hidden = !P.show;
+    px.classList.toggle('on', P.on);
+    px.classList.toggle('live', S.proxied);
+    px.title = !P.on ? `Proxy is off. Click to send ${P.all ? 'all' : 'isolated'} tabs through ${P.url}`
+      : S.proxied ? `This tab goes through ${P.url}. Click to turn off.`
+      : `Proxy is on for isolated tabs only; this tab connects directly. Click to turn off.`;
+
+    const z = $('#zoom');
+    z.hidden = Math.abs(S.zoom - 1) < 0.001;
+    z.textContent = Math.round(S.zoom * 100) + '%';
+
+    const star = $('#star');
+    star.hidden = !S.shield.web;
+    star.classList.toggle('on', !!S.bookmarked);
+    star.title = S.bookmarked ? 'Remove bookmark (Ctrl+D)' : 'Bookmark this page (Ctrl+D)';
+
+    const sh = S.shield, shb = $('#shield');
+    const off = !sh.enabled || sh.allowlisted || S.proxied;
+    shb.classList.toggle('on', !off && sh.web);
+    shb.classList.toggle('off', off);
+    const badge = $('#shieldcount');
+    if (shb.dataset.off !== String(off)) {
+      shb.dataset.off = String(off);
+      shb.innerHTML = icon(off ? 'shieldOff' : 'shield');
+      shb.appendChild(badge);
+    }
+    badge.textContent = (!off && sh.blocked > 0) ? (sh.blocked > 999 ? '999+' : sh.blocked) : '';
+    shb.title = !sh.enabled ? 'Ad blocker is off'
+      : S.proxied ? 'Ad blocker is off for proxied tabs, so you see all the traffic'
+      : sh.allowlisted ? `Ad blocker is off for ${sh.site}`
+      : sh.web ? `${sh.blocked} blocked on this page` : 'Ad blocker';
+
+    $('#dlcount').textContent = S.downloads > 0 ? S.downloads : '';
+    $('#side').classList.toggle('on', !!S.sidebarOpen);
+
+    const bm = $('#bmbar');
+    const barSig = JSON.stringify(S.bar);
+    if (S.bookmarksBar && bm.dataset.sig !== barSig) {
+      bm.dataset.sig = barSig;
+      bm.innerHTML = S.bar.length
+        ? S.bar.map(b => `<div class="bm" data-url="${esc(b.url)}" title="${esc(b.title)}\n${esc(b.url)}">${favImg(favUrl(b.url))}<span>${esc(b.title || hostOf(b.url))}</span></div>`).join('')
+        : '<span id="bmempty">Bookmark pages with ☆ or Ctrl+D and they will show up here.</span>';
+    }
+  }
+
+  // ---------- find bar ----------
+  const findq = $('#findq');
+  let findTimer = 0;
+  function showCount(n) {
+    $('#findn').textContent = n < 0 || !findq.value ? '' : n === 0 ? 'No matches' : n === 1 ? '1 match' : `${n.toLocaleString()} matches`;
+    findq.classList.toggle('none', n === 0 && !!findq.value);
+  }
+  const findNow = () => { clearTimeout(findTimer); findTimer = 0; send({ cmd: 'find', q: findq.value }); };
+  findq.addEventListener('input', () => { clearTimeout(findTimer); findTimer = setTimeout(findNow, 90); });
+  findq.addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); if (findTimer) findNow(); else send({ cmd: 'find_step', back: e.shiftKey }); }
+    else if (e.key === 'Escape') { e.preventDefault(); clearTimeout(findTimer); send({ cmd: 'find_close' }); }
+  });
+  $('#findnext').onclick = () => send({ cmd: 'find_step' });
+  $('#findprev').onclick = () => send({ cmd: 'find_step', back: true });
+  $('#findx').onclick = () => send({ cmd: 'find_close' });
+
+  window.jumpbox = {
+    focusFind() { findq.focus(); findq.select(); },
+    findResult(n) { showCount(n); },
+    update(s) { S = s; renderTabs(); renderBar(); },
+    focusAddress() {
+      addr.focus();
+      addr.select();
+    },
+    suggest(list) {
+      const dl = $('#sugg');
+      dl.innerHTML = list.map(s => `<option value="${esc(s.url)}" label="${esc(s.title || '')}"></option>`).join('');
+    },
+  };
+
+  // ---------- tab strip events ----------
+  const tabs = $('#tabs');
+  const tabOf = e => e.target.closest('.tab');
+  const chipOf = e => e.target.closest('.grp');
+  tabs.addEventListener('click', e => { const g = chipOf(e); if (g) send({ cmd: 'group_toggle', id: +g.dataset.group }); });
+  tabs.addEventListener('mousedown', e => {
+    const t = tabOf(e);
+    if (!t || e.button !== 0 || e.target.closest('button')) return;
+    send({ cmd: 'select_tab', id: +t.dataset.id });
+  });
+  tabs.addEventListener('click', e => {
+    const b = e.target.closest('button'), t = tabOf(e);
+    if (!b || !t) return;
+    if (b.dataset.act === 'close') send({ cmd: 'close_tab', id: +t.dataset.id });
+    if (b.dataset.act === 'mute') send({ cmd: 'mute_tab', id: +t.dataset.id });
+  });
+  tabs.addEventListener('auxclick', e => {
+    const t = tabOf(e);
+    if (t && e.button === 1) { e.preventDefault(); send({ cmd: 'close_tab', id: +t.dataset.id }); }
+  });
+  tabs.addEventListener('contextmenu', e => {
+    e.preventDefault();
+    const t = tabOf(e), g = chipOf(e);
+    if (g) send({ cmd: 'group_menu', id: +g.dataset.group, x: e.clientX, y: e.clientY });
+    if (t) send({ cmd: 'tab_menu', id: +t.dataset.id, x: e.clientX, y: e.clientY });
+  });
+  $('#strip').addEventListener('dblclick', e => {
+    if (!tabOf(e) && !chipOf(e) && !e.target.closest('button')) send({ cmd: 'new_tab' });
+  });
+  $('#strip').addEventListener('auxclick', e => {
+    if (e.button === 1 && !tabOf(e)) send({ cmd: 'new_tab' });
+  });
+
+  // Drag to reorder. Tracked with pointer events: WebKitGTK's native drag and drop often
+  // ends without delivering the drop.
+  let press = null;           // { id, x, pointer } while a tab is held but not yet dragged
+  let drop = null;            // { group } or { to }
+  const clearMarks = () => $$('.tab, .grp', tabs).forEach(el => el.classList.remove('drop', 'drop-before', 'drop-after'));
+  tabs.addEventListener('pointerdown', e => {
+    const t = tabOf(e);
+    if (t && e.button === 0 && !e.target.closest('button')) press = { id: +t.dataset.id, x: e.clientX, pointer: e.pointerId };
+  });
+  tabs.addEventListener('pointermove', e => {
+    if (!press) return;
+    if (dragId === null) {
+      if (Math.abs(e.clientX - press.x) < 6) return;
+      dragId = press.id;
+      tabs.setPointerCapture(press.pointer);
+      tabEls.get(dragId)?.el.classList.add('dragging');
+    }
+    clearMarks();
+    drop = null;
+    const others = $$('.tab', tabs).filter(el => +el.dataset.id !== dragId);
+    const at = $$('.tab, .grp', tabs).find(el => {
+      const r = el.getBoundingClientRect();
+      return r.width && e.clientX >= r.left && e.clientX < r.right + 3;
+    });
+    const last = others.filter(el => el.offsetWidth).pop();
+    if (at?.classList.contains('grp')) {
+      drop = { group: +at.dataset.group };
+      at.classList.add('drop');
+    } else if (at && +at.dataset.id !== dragId) {
+      const r = at.getBoundingClientRect(), after = e.clientX > r.left + r.width / 2;
+      drop = { to: others.indexOf(at) + (after ? 1 : 0) };
+      at.classList.add(after ? 'drop-after' : 'drop-before');
+    } else if (!at && last && e.clientX > last.getBoundingClientRect().right) {
+      drop = { to: others.length };
+      last.classList.add('drop-after');
+    }
+  });
+  const endDrag = commit => {
+    press = null;
+    if (dragId === null) return;
+    const id = dragId;
+    dragId = null;
+    clearMarks();
+    tabEls.get(id)?.el.classList.remove('dragging');
+    if (commit && drop) send(drop.group !== undefined ? { cmd: 'group_tab', id, group: drop.group } : { cmd: 'move_tab', id, to: drop.to });
+    drop = null;
+    if (S) renderTabs();
+  };
+  tabs.addEventListener('pointerup', () => endDrag(true));
+  tabs.addEventListener('pointercancel', () => endDrag(false));
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && dragId !== null) endDrag(false); }, true);
+
+  // ---------- toolbar ----------
+  $('#newtab').onclick = () => send({ cmd: 'new_tab' });
+  $('#back').onclick = () => send({ cmd: 'back' });
+  $('#fwd').onclick = () => send({ cmd: 'forward' });
+  $('#reload').onclick = () => send({ cmd: $('#reload').dataset.loading ? 'stop' : 'reload' });
+  $('#home').onclick = () => send({ cmd: 'home' });
+  $('#proxy').onclick = () => send({ cmd: 'proxy' });
+  $('#star').onclick = () => send({ cmd: 'bookmark' });
+  $('#zoom').onclick = () => send({ cmd: 'zoom_reset' });
+  $('#shield').onclick = () => send({ cmd: 'sidebar', panel: 'shield' });
+  $('#dl').onclick = () => send({ cmd: 'sidebar', panel: 'downloads' });
+  $('#side').onclick = () => send({ cmd: 'sidebar', panel: '' });
+  $('#menu').onclick = e => {
+    const r = e.currentTarget.getBoundingClientRect();
+    send({ cmd: 'main_menu', x: r.left, y: r.bottom });
+  };
+
+  // ---------- address bar ----------
+  addr.addEventListener('focus', () => { addrDirty = false; setTimeout(() => addr.select(), 0); });
+  addr.addEventListener('blur', () => { addrDirty = false; if (S) addr.value = S.url; });
+  addr.addEventListener('input', e => {
+    addrDirty = true;
+    if (e.inputType === 'insertReplacementText' || e.inputType === undefined) {
+      // Picked from the suggestion list.
+      go(false);
+      return;
+    }
+    clearTimeout(suggestTimer);
+    suggestTimer = setTimeout(() => send({ cmd: 'suggest', q: addr.value }), 60);
+  });
+  addr.addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); go(e.altKey); }
+    else if (e.key === 'Escape') {
+      addrDirty = false;
+      if (S) addr.value = S.url;
+      addr.blur();
+      send({ cmd: 'focus_content' });
+    }
+  });
+  function go(newTab) {
+    const v = addr.value.trim();
+    if (!v) return;
+    addrDirty = false;
+    if (newTab) send({ cmd: 'open', url: v, newTab: true });
+    else send({ cmd: 'navigate', input: v });
+    addr.blur();
+  }
+
+  // ---------- bookmarks bar ----------
+  const bmbar = $('#bmbar');
+  bmbar.addEventListener('click', e => {
+    const b = e.target.closest('.bm');
+    if (!b) return;
+    if (e.ctrlKey || e.metaKey) send({ cmd: 'open', url: b.dataset.url, newTab: true, background: true });
+    else send({ cmd: 'open', url: b.dataset.url });
+  });
+  bmbar.addEventListener('auxclick', e => {
+    const b = e.target.closest('.bm');
+    if (b && e.button === 1) send({ cmd: 'open', url: b.dataset.url, newTab: true, background: true });
+  });
+  bmbar.addEventListener('wheel', e => { bmbar.scrollLeft += e.deltaY; }, { passive: true });
+
+  window.addEventListener('resize', () => requestAnimationFrame(squeeze));
+  document.addEventListener('contextmenu', e => { if (!e.target.closest('input')) e.preventDefault(); });
+  send({ cmd: 'ready' });
+})();
+</script>
+</body>
+</html>

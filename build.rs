@@ -1,0 +1,10 @@
+// Embeds the app icon into the Windows executable (shows in Explorer / taskbar).
+fn main() {
+    println!("cargo:rerun-if-changed=assets/jumpbox.rc");
+    println!("cargo:rerun-if-changed=assets/jumpbox.ico");
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        embed_resource::compile("assets/jumpbox.rc", embed_resource::NONE)
+            .manifest_optional()
+            .unwrap();
+    }
+}

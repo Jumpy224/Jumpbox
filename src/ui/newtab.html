@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-accent="green">
+<head>
+<meta charset="utf-8">
+<title>New Tab</title>
+<link rel="stylesheet" href="/common.css">
+<script src="/common.js"></script>
+<style>
+  html, body { height: 100%; }
+  body { display: flex; flex-direction: column; align-items: center; background: var(--bg); overflow-y: auto; }
+  main { width: min(720px, 92vw); margin-top: 16vh; display: flex; flex-direction: column; align-items: center; gap: 28px; }
+  #clock { font-size: 64px; font-weight: 300; letter-spacing: -.03em; line-height: 1; text-align: center; }
+  #date { color: var(--muted); margin-top: 6px; text-align: center; }
+  form { width: 100%; position: relative; }
+  form svg { position: absolute; left: 16px; top: 50%; transform: translateY(-50%); color: var(--muted); width: 18px; height: 18px; }
+  #q {
+    width: 100%; height: 50px; border-radius: 25px; padding: 0 20px 0 46px; font-size: 15px;
+    background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow);
+  }
+  #q:focus { border-color: var(--accent); }
+  #tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 10px; width: 100%; }
+  .tile {
+    position: relative; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 14px 8px 10px;
+    border-radius: 14px; color: var(--text); min-width: 0;
+  }
+  .tile:hover { background: var(--hover); }
+  .tile .ic {
+    width: 44px; height: 44px; border-radius: 12px; background: var(--surface); display: flex;
+    align-items: center; justify-content: center; border: 1px solid var(--border);
+  }
+  .tile .ic .fav { width: 22px; height: 22px; }
+  .tile span { font-size: 12px; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tile .rm {
+    position: absolute; top: 4px; right: 4px; width: 22px; height: 22px; border-radius: 50%;
+    display: none; align-items: center; justify-content: center; color: var(--muted); background: var(--surface2);
+  }
+  .tile .rm svg { width: 12px; height: 12px; }
+  .tile:hover .rm { display: flex; }
+  .tile .rm:hover { color: var(--text); background: var(--active); }
+  footer { margin: auto 0 22px; padding-top: 40px; color: var(--muted); font-size: 12px; display: flex; align-items: center; gap: 6px; }
+  footer svg { color: var(--accent); width: 14px; height: 14px; }
+  #priv {
+    display: none; width: 100%; padding: 14px 16px; border-radius: 12px; gap: 12px; align-items: flex-start;
+    background: color-mix(in srgb, var(--private) 14%, transparent); border: 1px solid color-mix(in srgb, var(--private) 35%, transparent);
+  }
+  #priv svg { color: var(--private); width: 22px; height: 22px; margin-top: 1px; }
+  body.private #priv { display: flex; }
+  body.private #tiles { display: none; }
+
+  /* ---------- wallpaper ---------- */
+  #wp, #shade { position: fixed; inset: 0; z-index: -2; pointer-events: none; }
+  #wp { background-size: cover; background-position: center; display: none; }
+  #shade { z-index: -1; display: none; }
+  body.wp #wp, body.wp #shade { display: block; }
+  body.wp { background: #000; }
+  body.wp #clock, body.wp #date, body.wp footer, body.wp .tile span { color: #fff; text-shadow: 0 1px 8px rgba(0,0,0,.6); }
+  body.wp #q { background: rgba(20, 22, 26, .55); color: #fff; border-color: rgba(255,255,255,.18); backdrop-filter: blur(14px); }
+  body.wp #q::placeholder { color: rgba(255,255,255,.7); }
+  body.wp form svg { color: rgba(255,255,255,.75); }
+  body.wp .tile .ic { background: rgba(20, 22, 26, .5); border-color: rgba(255,255,255,.14); backdrop-filter: blur(12px); }
+  body.wp .tile:hover { background: rgba(255,255,255,.1); }
+  .preset-aurora { background: radial-gradient(1200px 600px at 15% 10%, #1f8a63 0, transparent 60%), radial-gradient(900px 700px at 85% 30%, #1b4f9c 0, transparent 60%), radial-gradient(800px 600px at 50% 100%, #5b2a86 0, transparent 60%), #0b0f14; }
+  .preset-dusk { background: linear-gradient(160deg, #2b1840 0%, #7a2e4e 45%, #e2794b 80%, #f2b36b 100%); }
+  .preset-grid { background-color: #07100c; background-image: linear-gradient(rgba(62,207,142,.24) 1px, transparent 1px), linear-gradient(90deg, rgba(62,207,142,.24) 1px, transparent 1px), radial-gradient(circle at 50% 30%, rgba(62,207,142,.3), transparent 65%); background-size: 32px 32px, 32px 32px, 100% 100%; }
+  .preset-ocean { background: linear-gradient(180deg, #031a2e 0%, #06395c 50%, #0a6c8f 100%); }
+
+  /* ---------- customise panel ---------- */
+  #custom-btn {
+    position: fixed; right: 18px; bottom: 18px; display: flex; align-items: center; gap: 7px;
+    padding: 8px 13px; border-radius: 20px; background: var(--surface); border: 1px solid var(--border); color: var(--text);
+    box-shadow: var(--shadow);
+  }
+  #custom-btn:hover { background: var(--surface2); }
+  body.wp #custom-btn { background: rgba(20,22,26,.55); color: #fff; border-color: rgba(255,255,255,.18); backdrop-filter: blur(12px); }
+  #panel {
+    position: fixed; right: 18px; bottom: 66px; width: 330px; max-height: calc(100vh - 90px); overflow-y: auto;
+    background: var(--surface); border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow);
+    padding: 14px; display: none; z-index: 5;
+  }
+  #panel.open { display: block; }
+  #panel h3 { margin: 4px 0 8px; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); font-weight: 600; }
+  #panel h3:not(:first-child) { margin-top: 16px; }
+  .prow { display: flex; align-items: center; justify-content: space-between; padding: 6px 0; }
+  .swatches { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+  .sw {
+    height: 56px; border-radius: 10px; border: 2px solid var(--border); position: relative; overflow: hidden;
+    display: flex; align-items: flex-end; padding: 4px 6px; font-size: 11px; color: #fff; text-shadow: 0 1px 3px rgba(0,0,0,.8);
+  }
+  .sw.on { border-color: var(--accent); }
+  .sw.none { background: var(--bg2); color: var(--muted); text-shadow: none; }
+  .sw.upload { background: var(--bg2); color: var(--text); text-shadow: none; justify-content: center; align-items: center; flex-direction: column; gap: 2px; }
+  .sw.upload svg { width: 18px; height: 18px; }
+  .sw.mine { background-size: cover; background-position: center; }
+  .urlrow { display: flex; gap: 6px; margin-top: 8px; }
+  .urlrow input { flex: 1; min-width: 0; }
+  .slider { display: flex; align-items: center; gap: 10px; padding: 6px 0; }
+  .slider label { width: 44px; color: var(--muted); }
+  .slider input { flex: 1; accent-color: var(--accent); padding: 0; border: 0; background: none; }
+  .slider output { width: 36px; text-align: right; color: var(--muted); font-size: 12px; }
+  #toast { position: fixed; bottom: 70px; left: 50%; transform: translateX(-50%); background: var(--bad); color: #fff; padding: 8px 14px; border-radius: 10px; display: none; }
+</style>
+</head>
+<body>
+  <div id="wp"></div><div id="shade"></div>
+  <main>
+    <div id="clockbox"><div id="clock"></div><div id="date"></div></div>
+    <div id="priv"><span id="privicon"></span><div><b>Private tab</b><br><span class="muted">Pages you visit here aren't saved to history or your session, and cookies and site data are thrown away when the tab closes.</span></div></div>
+    <form id="f" autocomplete="off"><span id="sicon"></span><input id="q" spellcheck="false" placeholder="Search or enter address"></form>
+    <div id="tiles"></div>
+  </main>
+  <footer id="foot"></footer>
+  <button id="custom-btn" title="Customise this page"></button>
+  <div id="panel"></div>
+  <div id="toast"></div>
+  <input type="file" id="file" accept="image/*" hidden>
+<script>
+(() => {
+  const ENGINES = { duckduckgo: 'DuckDuckGo', google: 'Google', bing: 'Bing', brave: 'Brave Search', startpage: 'Startpage', ecosia: 'Ecosia', custom: 'your search engine' };
+  const PRESETS = [['aurora', 'Aurora'], ['dusk', 'Dusk'], ['grid', 'Grid'], ['ocean', 'Ocean']];
+  let D = null;
+
+  $('#sicon').innerHTML = icon('search');
+  $('#privicon').innerHTML = icon('private');
+  $('#custom-btn').innerHTML = icon('settings') + ' Customise';
+
+  const tick = () => {
+    const d = new Date();
+    $('#clock').textContent = d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+    $('#date').textContent = d.toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' });
+  };
+  tick(); setInterval(tick, 5000);
+
+  $('#f').onsubmit = e => {
+    e.preventDefault();
+    const v = $('#q').value.trim();
+    if (v) send({ cmd: 'navigate', input: v });
+  };
+
+  const set = (key, value) => send({ cmd: 'newtab_set', key, value });
+  const cur = () => (D && D.wallpaper.setting) || '';
+  const toast = msg => { const t = $('#toast'); t.textContent = msg; t.style.display = 'block'; setTimeout(() => t.style.display = 'none', 4000); };
+
+  function applyWallpaper(w) {
+    const wp = $('#wp');
+    wp.className = '';
+    wp.style.backgroundImage = '';
+    const on = w.kind !== 'none';
+    document.body.classList.toggle('wp', on);
+    if (!on) return;
+    if (w.kind === 'preset') wp.className = 'preset-' + w.value;
+    else wp.style.backgroundImage = `url(${JSON.stringify(w.value)})`;
+    // Blur bleeds transparent edges in; overscan the layer to hide them.
+    const b = +w.blur || 0;
+    wp.style.filter = b ? `blur(${b}px)` : '';
+    wp.style.inset = b ? `-${b * 2}px` : '0';
+    $('#shade').style.background = `rgba(0,0,0,${(+w.dim || 0) / 100})`;
+  }
+
+  function renderTiles() {
+    const seen = new Set();
+    const tiles = [...D.bookmarks, ...D.top].filter(t => {
+      if (!hostOf(t.url) || seen.has(t.url)) return false;
+      seen.add(t.url); return true;
+    }).slice(0, 12);
+    $('#tiles').style.display = D.show.shortcuts && tiles.length ? '' : 'none';
+    $('#tiles').innerHTML = tiles.map(t => `<a class="tile" href="${esc(t.url)}" title="${esc(t.title)}\n${esc(t.url)}">
+      <button class="rm" data-url="${esc(t.url)}" title="Remove shortcut">${icon('x')}</button>
+      <div class="ic">${favImg(favUrl(t.url))}</div><span>${esc(t.title || hostOf(t.url))}</span></a>`).join('');
+  }
+
+  function renderPanel() {
+    const w = D.wallpaper, cur = w.setting || '';
+    const sw = (val, cls, label, style) =>
+      `<button class="sw ${cls} ${cur === val || (val === 'file' && cur.startsWith('file:')) ? 'on' : ''}" data-wp="${esc(val)}" ${style || ''}>${label}</button>`;
+    const isUrl = /^https?:/.test(cur);
+    $('#panel').innerHTML = `
+      <h3>Show</h3>
+      <div class="prow">Shortcuts<label class="switch"><input type="checkbox" data-key="newtab_shortcuts" ${D.show.shortcuts ? 'checked' : ''}><span></span></label></div>
+      <div class="prow">Clock<label class="switch"><input type="checkbox" data-key="newtab_clock" ${D.show.clock ? 'checked' : ''}><span></span></label></div>
+      <div class="prow">Blocked counter<label class="switch"><input type="checkbox" data-key="newtab_stats" ${D.show.stats ? 'checked' : ''}><span></span></label></div>
+      ${D.hiddenCount ? `<button class="btn" id="unhide" style="margin-top:6px">Restore ${D.hiddenCount} removed shortcut${D.hiddenCount > 1 ? 's' : ''}</button>` : ''}
+      <h3>Wallpaper</h3>
+      <div class="swatches">
+        ${sw('', 'none', 'None')}
+        ${PRESETS.map(([id, name]) => sw('preset:' + id, 'preset-' + id, name)).join('')}
+        ${w.hasFile ? sw('file', 'mine', 'Your image', `style="background-image:url(&quot;/wallpaper?v=${esc(String(w.fileStamp))}&quot;)"`) : ''}
+        <button class="sw upload" id="pick">${icon('plus')}${w.hasFile ? 'New image' : 'Upload image'}</button>
+      </div>
+      <div class="urlrow"><input id="wpurl" placeholder="…or paste an image URL" value="${isUrl ? esc(cur) : ''}"><button class="btn" id="seturl">Set</button></div>
+      <div class="slider"><label>Dim</label><input type="range" min="0" max="85" value="${w.dim}" data-range="wallpaper_dim"><output>${w.dim}%</output></div>
+      <div class="slider"><label>Blur</label><input type="range" min="0" max="30" value="${w.blur}" data-range="wallpaper_blur"><output>${w.blur}px</output></div>`;
+  }
+
+  // ---------- panel events
+  const panel = $('#panel');
+  $('#custom-btn').onclick = e => { e.stopPropagation(); panel.classList.toggle('open'); };
+  document.addEventListener('click', e => { if (!panel.contains(e.target) && e.target !== $('#custom-btn')) panel.classList.remove('open'); });
+  panel.addEventListener('change', e => {
+    const el = e.target;
+    if (el.dataset.key) set(el.dataset.key, el.checked);
+    if (el.dataset.range) set(el.dataset.range, +el.value);
+  });
+  panel.addEventListener('input', e => {
+    // Live preview while dragging a slider.
+    const el = e.target;
+    if (!el.dataset.range) return;
+    const v = +el.value;
+    el.nextElementSibling.textContent = el.dataset.range === 'wallpaper_dim' ? v + '%' : v + 'px';
+    applyWallpaper({ ...D.wallpaper, [el.dataset.range === 'wallpaper_dim' ? 'dim' : 'blur']: v });
+  });
+  panel.addEventListener('click', e => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.id === 'pick') $('#file').click();
+    else if (b.id === 'unhide') send({ cmd: 'newtab_unhide' });
+    else if (b.id === 'seturl') {
+      const u = $('#wpurl').value.trim();
+      if (/^https?:\/\//.test(u)) set('wallpaper', u); else $('#wpurl').focus();
+    } else if (b.dataset.wp === 'file') {
+      if (!cur().startsWith('file:')) set('wallpaper', 'file:' + Math.floor(Date.now() / 1000));
+    } else if (b.dataset.wp !== undefined) set('wallpaper', b.dataset.wp);
+  });
+  panel.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.id === 'wpurl') $('#seturl').click(); });
+  $('#file').onchange = () => {
+    const f = $('#file').files[0];
+    $('#file').value = '';
+    if (!f) return;
+    if (f.size > 40 * 1024 * 1024) { toast('That image is over 40 MB.'); return; }
+    const r = new FileReader();
+    r.onload = () => send({ cmd: 'wallpaper_upload', data: r.result });
+    r.onerror = () => toast('Could not read that file.');
+    r.readAsDataURL(f);
+  };
+
+  // ---------- tile removal
+  $('#tiles').addEventListener('click', e => {
+    const rm = e.target.closest('.rm');
+    if (!rm) return;
+    e.preventDefault();
+    e.stopPropagation();
+    send({ cmd: 'newtab_hide', url: rm.dataset.url });
+  });
+
+  window.jumpbox = {
+    onData(d) {
+      D = d;
+      applyLook(d);
+      document.body.classList.toggle('private', !!d.private);
+      $('#q').placeholder = `Search with ${ENGINES[d.engine] || 'DuckDuckGo'} or enter address`;
+      $('#clockbox').style.display = d.show.clock ? '' : 'none';
+      $('main').style.marginTop = d.show.clock ? '16vh' : '24vh';
+      applyWallpaper(d.wallpaper);
+      renderTiles();
+      renderPanel();
+      $('#foot').innerHTML = d.show.stats && d.blocked > 0 ? `${icon('shield')} ${fmtNum(d.blocked)} ads and trackers blocked so far` : '';
+    },
+    onError(msg) { toast(msg); },
+    refresh() { send({ cmd: 'newtab_data' }); },
+  };
+  send({ cmd: 'newtab_data' });
+})();
+</script>
+</body>
+</html>

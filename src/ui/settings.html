@@ -1,0 +1,328 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-accent="green">
+<head>
+<meta charset="utf-8">
+<title>Settings</title>
+<link rel="stylesheet" href="/common.css">
+<script src="/common.js"></script>
+<style>
+  body { display: flex; min-height: 100vh; }
+  nav { width: 220px; flex: none; padding: 28px 12px; position: sticky; top: 0; height: 100vh; }
+  nav h1 { font-size: 20px; font-weight: 600; margin: 0 12px 18px; }
+  nav a { display: flex; align-items: center; gap: 10px; padding: 8px 12px; border-radius: 8px; color: var(--text); }
+  nav a:hover { background: var(--hover); }
+  nav a.on { background: var(--accent-soft); color: var(--accent); }
+  main { flex: 1; max-width: 760px; padding: 28px 32px 80px; }
+  section { margin-bottom: 34px; scroll-margin-top: 24px; }
+  section h2 { font-size: 15px; font-weight: 600; margin: 0 0 10px; }
+  .card { background: var(--surface); border: 1px solid var(--border); border-radius: 12px; overflow: hidden; }
+  .item { display: flex; align-items: center; gap: 16px; padding: 13px 16px; border-top: 1px solid var(--border); }
+  .item:first-child { border-top: 0; }
+  .item .lbl { flex: 1; min-width: 0; overflow-wrap: break-word; hyphens: auto; }
+  .item .lbl small { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
+  .item input[type=text], .item input[type=url], .item input[type=number], .item select { width: 280px; max-width: 50%; }
+  .item input[type=number] { width: 100px; }
+  .radios { display: flex; flex-direction: column; gap: 6px; }
+  .radios label { display: flex; align-items: center; gap: 8px; }
+  input[type=radio], input[type=checkbox]:not(.sw) { accent-color: var(--accent); width: 16px; height: 16px; margin: 0; }
+  .list .item { padding: 9px 16px; }
+  .list .item .u { font-size: 11.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .addrow { display: flex; gap: 8px; padding: 12px 16px; border-top: 1px solid var(--border); flex-wrap: wrap; }
+  .addrow input { flex: 1; min-width: 140px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 12px 16px; }
+  .chip { display: inline-flex; align-items: center; gap: 4px; padding: 3px 4px 3px 10px; border-radius: 20px; background: var(--surface2); border: 1px solid var(--border); }
+  .chip button { width: 20px; height: 20px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; color: var(--muted); }
+  .chip button:hover { background: var(--active); color: var(--text); }
+  .chip svg { width: 12px; height: 12px; }
+  .status { font-size: 12px; color: var(--muted); }
+  .note { font-size: 12px; color: var(--muted); padding: 10px 16px; border-top: 1px solid var(--border); }
+  #toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%) translateY(80px); background: var(--surface2); border: 1px solid var(--border);
+           padding: 8px 16px; border-radius: 20px; box-shadow: var(--shadow); transition: transform .2s; }
+  #toast.show { transform: translateX(-50%) translateY(0); }
+  .levels { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 10px; margin-bottom: 12px; }
+  .level { text-align: left; padding: 14px; border-radius: 12px; background: var(--surface); border: 1px solid var(--border); display: flex; flex-direction: column; gap: 6px; }
+  .level span { color: var(--muted); font-size: 12px; }
+  .level:hover { background: var(--surface2); }
+  .level.on { border-color: var(--accent); background: var(--accent-soft); }
+  .stat { font-size: 26px; font-weight: 650; }
+</style>
+</head>
+<body>
+  <nav id="nav"></nav>
+  <main id="main"></main>
+  <div id="toast">Saved</div>
+<script>
+(() => {
+  const SECTIONS = [
+    ['general', 'General', 'home'], ['appearance', 'Appearance', 'sidebar'], ['newtab', 'New tab page', 'plus'], ['search', 'Search', 'search'],
+    ['shield', 'Ad blocker', 'shield'], ['security', 'Security', 'lock'], ['performance', 'Performance', 'bolt'], ['downloads', 'Downloads', 'download'],
+    ['data', 'Privacy & data', 'private'], ['about', 'About', 'info'],
+  ];
+  $('#nav').innerHTML = '<h1>Settings</h1>' + SECTIONS.map(([id, name, ic]) => `<a href="#${id}" data-sec="${id}">${icon(ic)} ${name}</a>`).join('');
+
+  let D = null, cfg = null, rendered = false, toastTimer = 0, wpUrlMode = false;
+  let DEF = null, defMsg = '', defBusy = false;
+
+  function paintDefault() {
+    const st = $('#defstatus'), btns = $('#defbtns'), msg = $('#defmsg');
+    if (!st) return;
+    msg.textContent = defMsg;
+    msg.style.color = defMsg && DEF && DEF.ok === false ? 'var(--bad)' : 'var(--accent)';
+    if (!DEF) { st.textContent = 'Checking…'; btns.innerHTML = ''; return; }
+    st.innerHTML = DEF.isDefault
+      ? `<span style="color:var(--ok)">${icon('check')}</span> Jumpbox is your default browser`
+      : 'Links from other apps open in a different browser';
+    const parts = [];
+    if (!DEF.isDefault) parts.push(`<button class="btn primary" id="mkdef" ${defBusy ? 'disabled' : ''}>${defBusy ? '<span class="spinner"></span>' : ''} Make default</button>`);
+    if (DEF.registered && DEF.platform === 'windows') parts.push(`<button class="btn" id="unreg" title="Remove Jumpbox from Windows' list of browsers">Unregister</button>`);
+    btns.innerHTML = parts.join('');
+  }
+
+  const save = () => {
+    send({ cmd: 'settings_save', settings: cfg });
+    const t = $('#toast'); t.classList.add('show');
+    clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('show'), 1200);
+  };
+  const sw = (key, on) => `<label class="switch"><input class="sw" type="checkbox" data-key="${key}" ${on ? 'checked' : ''}><span></span></label>`;
+  const item = (label, help, control) => `<div class="item"><div class="lbl">${label}${help ? `<small>${help}</small>` : ''}</div>${control}</div>`;
+  const select = (key, value, opts) => `<select data-key="${key}">${opts.map(([v, l]) => `<option value="${esc(v)}" ${String(v) === String(value) ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
+
+  function render() {
+    const s = cfg, sh = D.shield;
+    const defaults = new Set(D.defaults.map(l => l.url));
+    $('#main').innerHTML = `
+    <section id="general"><h2>General</h2><div class="card">
+      <div class="item" id="defrow"><div class="lbl">Default browser<small id="defstatus">Checking…</small><small id="defmsg"></small></div><div id="defbtns" style="display:flex;gap:6px"></div></div>
+      ${item('On startup', '', `<div class="radios">
+        ${[['restore', 'Continue where you left off'], ['newtab', 'Open a new tab'], ['home', 'Open the homepage']].map(([v, l]) =>
+          `<label><input type="radio" name="startup" data-key="startup" value="${v}" ${s.startup === v ? 'checked' : ''}> ${l}</label>`).join('')}</div>`)}
+      ${item('Homepage', 'Used by the Home button and Alt+Home', `<input type="text" data-key="homepage" value="${esc(s.homepage)}" placeholder="jumpbox://newtab">`)}
+      ${item('Open new-window links in the background', 'Links that would open a new window become background tabs', sw('open_links_in_background', s.open_links_in_background))}
+    </div></section>
+
+    <section id="appearance"><h2>Appearance</h2><div class="card">
+      ${item('Theme', 'Also tells websites which colour scheme you prefer', select('theme', s.theme, [['dark', 'Dark'], ['light', 'Light'], ['system', 'Follow system']]))}
+      ${item('Accent colour', '', select('accent', s.accent, [['green', 'Green'], ['cyan', 'Cyan'], ['purple', 'Purple'], ['orange', 'Orange'], ['red', 'Red']]))}
+      ${item('Show bookmarks bar', 'Ctrl+Shift+B', sw('show_bookmarks_bar', s.show_bookmarks_bar))}
+      ${item('Hide toolbar buttons', 'Keeps the address bar, shield and menu. Everything else is on the keyboard and in the command palette (Ctrl+K).', sw('compact_toolbar', s.compact_toolbar))}
+      ${item('Default zoom', 'For new tabs', select('default_zoom', s.default_zoom, [[0.75, '75%'], [0.8, '80%'], [0.9, '90%'], [1, '100%'], [1.1, '110%'], [1.25, '125%'], [1.5, '150%']]))}
+    </div></section>
+
+    <section id="newtab"><h2>New tab page</h2><div class="card">
+      ${item('Show shortcuts', 'Your bookmarks and most-visited sites. Hover a shortcut and press × to remove just that one.', sw('newtab_shortcuts', s.newtab_shortcuts))}
+      ${s.newtab_hidden.length ? item(`${s.newtab_hidden.length} removed shortcut${s.newtab_hidden.length > 1 ? 's' : ''}`, '', `<button class="btn" id="unhide">Restore</button>`) : ''}
+      ${item('Show clock', '', sw('newtab_clock', s.newtab_clock))}
+      ${item('Show blocked counter', '', sw('newtab_stats', s.newtab_stats))}
+      ${item('Wallpaper', 'Also adjustable from the Customise button on the new tab page', `<select id="wpsel">
+        ${[['', 'None'], ['preset:aurora', 'Aurora'], ['preset:dusk', 'Dusk'], ['preset:grid', 'Grid'], ['preset:ocean', 'Ocean']]
+          .map(([v, l]) => `<option value="${v}" ${s.wallpaper === v ? 'selected' : ''}>${l}</option>`).join('')}
+        <option value="file" ${s.wallpaper.startsWith('file:') ? 'selected' : ''}>${D.hasWallpaperFile ? 'Your image' : 'Upload an image…'}</option>
+        <option value="url" ${/^https?:/.test(s.wallpaper) ? 'selected' : ''}>Image from a URL…</option></select>`)}
+      ${/^https?:/.test(s.wallpaper) || wpUrlMode ? item('Image URL', '', `<input type="text" id="wpurl" value="${esc(/^https?:/.test(s.wallpaper) ? s.wallpaper : '')}" placeholder="https://…/image.jpg">`) : ''}
+      ${s.wallpaper.startsWith('file:') ? item('Your image', 'Stored in your profile folder', `<button class="btn" id="wppick">Choose a different image…</button>`) : ''}
+      ${s.wallpaper ? item('Dim wallpaper', 'Keeps text readable', `<input type="range" min="0" max="85" data-key="wallpaper_dim" data-type="int" value="${s.wallpaper_dim}" style="width:200px;accent-color:var(--accent)">`) : ''}
+      ${s.wallpaper ? item('Blur wallpaper', '', `<input type="range" min="0" max="30" data-key="wallpaper_blur" data-type="int" value="${s.wallpaper_blur}" style="width:200px;accent-color:var(--accent)">`) : ''}
+    </div><input type="file" id="wpfile" accept="image/*" hidden></section>
+
+    <section id="search"><h2>Search</h2><div class="card">
+      ${item('Search engine', 'Used by the address bar and new tab page', select('search_engine', s.search_engine,
+        [['duckduckgo', 'DuckDuckGo'], ['google', 'Google'], ['bing', 'Bing'], ['brave', 'Brave Search'], ['startpage', 'Startpage'], ['ecosia', 'Ecosia'], ['custom', 'Custom…']]))}
+      ${s.search_engine === 'custom' ? item('Custom search URL', 'Use %s where the search terms go', `<input type="text" data-key="custom_search" value="${esc(s.custom_search)}" placeholder="https://example.com/search?q=%s">`) : ''}
+    </div></section>
+
+    <section id="shield"><h2>Ad blocker</h2><div class="card">
+      ${item('Block ads and trackers', `${fmtNum(sh.total)} blocked so far`, sw('adblock_enabled', s.adblock_enabled))}
+      ${item('Hide ad placeholders', 'Cosmetic filtering: hides leftover empty ad boxes', sw('cosmetic_filtering', s.cosmetic_filtering))}
+      ${item('Update filter lists every', 'hours', `<input type="number" min="1" max="336" data-key="list_update_hours" data-type="int" value="${s.list_update_hours}">`)}
+      <div class="item"><div class="lbl">Filter lists<small class="status" id="lstatus">${fmtNum(sh.rules)} rules · ${esc(sh.status)}</small></div>
+        <button class="btn" id="upd" ${sh.updating ? 'disabled' : ''}>${sh.updating ? '<span class="spinner"></span> Updating…' : icon('reload') + ' Update now'}</button></div>
+      <div class="list">${s.filter_lists.map((l, i) => `
+        <div class="item"><input type="checkbox" data-list="${i}" ${l.enabled ? 'checked' : ''}>
+          <div class="lbl"><div>${esc(l.name)}</div><div class="u">${esc(l.url)}</div></div>
+          ${defaults.has(l.url) ? '' : `<button class="icon-btn" data-rmlist="${i}" title="Remove">${icon('trash')}</button>`}</div>`).join('')}</div>
+      <div class="addrow"><input id="ln" placeholder="List name"><input id="lu" placeholder="https://…/list.txt (Adblock Plus / uBlock syntax)"><button class="btn" id="addlist">${icon('plus')} Add list</button></div>
+      ${D.countsAll ? '' : '<div class="note">The blocked counter covers scripts, images and frames. Background requests are blocked too, but WebKit doesn\'t report them.</div>'}
+    </div>
+    <h2 style="margin-top:18px">Sites where ads are allowed</h2><div class="card">
+      <div class="chips">${s.allowlist.length ? s.allowlist.map((h, i) => `<span class="chip">${esc(h)}<button data-rmallow="${i}" title="Remove">${icon('x')}</button></span>`).join('') : '<span class="muted">None. Turn the blocker off for a site from the shield button in the toolbar.</span>'}</div>
+      <div class="addrow"><input id="ah" placeholder="example.com"><button class="btn" id="addallow">${icon('plus')} Add site</button></div>
+    </div></section>
+
+    <section id="security"><h2>Security</h2>${D.countsAll ? '<div class="card"><div class="note">Security levels, the proxy switch and isolated sessions aren\'t available on Windows yet.</div></div>' : `
+    <div class="levels">${[
+      ['basic', 'Basic', 'For everyday browsing. Ads and trackers are blocked, and sites work normally. Testing tools are hidden.'],
+      ['standard', 'Standard', 'The same protection as Basic, plus the testing tools: proxy switch and isolated sessions.'],
+      ['strict', 'Strict', 'Only loads sites over HTTPS and blocks third-party cookies. Some sign-ins and embedded apps, such as Teams, may break.'],
+    ].map(([v, n, d]) => `<button class="level ${D.level === v ? 'on' : ''}" data-level="${v}"><b>${n}</b><span>${d}</span></button>`).join('')}</div>
+    <div class="card">
+      ${D.level === 'custom' ? '<div class="note">Custom: your settings below don\'t match a level. Pick one above to reset them.</div>' : ''}
+      ${item('HTTPS-only', 'Upgrades http links and warns before opening a site without encryption. Local addresses and addresses with a port number are left alone.', sw('https_only', s.https_only))}
+      ${item('Allow third-party cookies', 'Needed by embedded apps like SharePoint inside Teams and some sign-in pages. Turning it off blocks more cross-site tracking.', sw('third_party_cookies', s.third_party_cookies))}
+      ${item('Show testing tools', 'Proxy switch in the toolbar and isolated sessions', sw('testing_tools', s.testing_tools))}
+    </div>
+    ${s.testing_tools ? `<h2 style="margin-top:18px">Proxy (Burp, ZAP, mitmproxy)</h2><div class="card">
+      ${item('Use the proxy', 'Also the Proxy button in the toolbar. Ad blocking is off in proxied tabs so you see all the traffic.', sw('proxy_on', s.proxy_on))}
+      ${item('Address', 'http:// or socks5://', `<input type="text" data-key="proxy_url" value="${esc(s.proxy_url)}" placeholder="http://127.0.0.1:8080">`)}
+      ${item('Which tabs', '', `<select id="pscope"><option value="0" ${s.proxy_all_tabs ? '' : 'selected'}>Isolated tabs only</option><option value="1" ${s.proxy_all_tabs ? 'selected' : ''}>All tabs</option></select>`)}
+      ${item('Accept the proxy\'s certificates', D.proxyLocal ? 'Lets you read HTTPS without installing the proxy\'s CA. Certificate problems on the real site won\'t show in proxied tabs.' : 'Has no effect: only works for a proxy on this computer. For a remote one, install its CA certificate instead.', sw('proxy_trust', s.proxy_trust))}
+    </div>` : ''}`}</section>
+
+    <section id="performance"><h2>Performance</h2><div class="card">
+      ${item('Put inactive tabs to sleep', 'Frees their memory; they reload when you click them. Tabs playing audio stay awake.',
+        select('tab_sleep_minutes', s.tab_sleep_minutes, [[0, 'Never'], [5, 'After 5 minutes'], [15, 'After 15 minutes'], [30, 'After 30 minutes'], [60, 'After 1 hour'], [120, 'After 2 hours'], [240, 'After 4 hours']]))}
+      ${item('Freeze background tabs', 'Pauses scripts and timers in tabs you haven\'t looked at for a minute; they resume instantly when selected (Windows)', sw('freeze_background_tabs', s.freeze_background_tabs))}
+      ${item('Load restored tabs on demand', 'After a restart, only the active tab loads straight away', sw('lazy_restore', s.lazy_restore))}
+    </div></section>
+
+    <section id="downloads"><h2>Downloads</h2><div class="card">
+      ${item('Save downloads to', 'Leave empty for your Downloads folder', `<input type="text" data-key="download_dir" value="${esc(s.download_dir)}" placeholder="${esc(D.downloadDir)}">`)}
+    </div></section>
+
+    <section id="data"><h2>Privacy &amp; data</h2><div class="card">
+      ${item('Custom user agent', 'Applies to tabs opened after the change. Empty = engine default.', `<input type="text" data-key="user_agent" value="${esc(s.user_agent)}" placeholder="Default">`)}
+      ${item('Browsing history', '', `<button class="btn danger" data-clear="history">Clear history</button>`)}
+      ${item('Cookies, cache and site data', 'Signs you out of websites', `<button class="btn danger" data-clear="browsing">Clear site data</button>`)}
+      ${item('Downloads list', 'Files stay on disk', `<button class="btn" data-clear="downloads">Clear list</button>`)}
+      ${item('Recently closed tabs', '', `<button class="btn" data-clear="closed">Clear</button>`)}
+      ${item('Reset settings', 'Bookmarks, history and session are kept', `<button class="btn danger" id="reset">Reset</button>`)}
+    </div></section>
+
+    <section id="about"><h2>About</h2><div class="card">
+      ${item('Jumpbox ' + esc(D.version), 'Rendering engine: ' + esc(D.engine), `<a class="btn" href="/" onclick="send({cmd:'open',url:'jumpbox://about'});return false">${icon('info')} About</a>`)}
+      ${item('Profile folder', esc(D.dataDir), '')}
+    </div></section>`;
+    rendered = true;
+    paintDefault();
+  }
+
+  // ---------- events (delegated)
+  const main = $('#main');
+  main.addEventListener('change', e => {
+    const el = e.target;
+    if (el.id === 'wpsel') {
+      wpUrlMode = el.value === 'url';
+      if (el.value === 'file') {
+        if (D.hasWallpaperFile) { cfg.wallpaper = 'file:' + Math.floor(Date.now() / 1000); save(); render(); }
+        else $('#wpfile').click();
+        return;
+      }
+      if (el.value === 'url') { render(); $('#wpurl')?.focus(); return; }
+      cfg.wallpaper = el.value; save(); render(); return;
+    }
+    if (el.id === 'pscope') { cfg.proxy_all_tabs = el.value === '1'; save(); return; }
+    if (el.id === 'wpurl') {
+      const u = el.value.trim();
+      if (/^https?:\/\//.test(u)) { cfg.wallpaper = u; save(); }
+      return;
+    }
+    if (el.id === 'wpfile') {
+      const f = el.files[0];
+      el.value = '';
+      if (!f) { render(); return; }
+      const r = new FileReader();
+      r.onload = () => send({ cmd: 'wallpaper_upload', data: r.result });
+      r.readAsDataURL(f);
+      return;
+    }
+    if (el.dataset.key) {
+      const k = el.dataset.key;
+      let v = el.type === 'checkbox' ? el.checked : el.value;
+      if (el.dataset.type === 'int') v = parseInt(v, 10) || 0;
+      if (k === 'default_zoom' || k === 'tab_sleep_minutes') v = Number(v);
+      cfg[k] = v;
+      save();
+      if (k === 'search_engine') render();
+      if (k === 'accent' || k === 'theme') applyLook({ accent: cfg.accent });
+    } else if (el.dataset.list !== undefined) {
+      cfg.filter_lists[+el.dataset.list].enabled = el.checked;
+      save();
+    }
+  });
+  main.addEventListener('click', e => {
+    const b = e.target.closest('button');
+    if (!b) return;
+    if (b.id === 'mkdef') {
+      defBusy = true; defMsg = ''; paintDefault();
+      send({ cmd: 'make_default' });
+      return;
+    }
+    if (b.id === 'unreg') {
+      ask('Remove Jumpbox from Windows\' list of browsers? You can register it again any time.', 'Unregister')
+        .then(ok => { if (ok) send({ cmd: 'default_unregister' }); });
+      return;
+    }
+    if (b.dataset.level) { send({ cmd: 'set_level', level: b.dataset.level }); return; }
+    if (b.id === 'unhide') { send({ cmd: 'newtab_unhide' }); cfg.newtab_hidden = []; render(); return; }
+    if (b.id === 'wppick') { $('#wpfile').click(); return; }
+    if (b.id === 'upd') { send({ cmd: 'lists_update' }); b.disabled = true; b.innerHTML = '<span class="spinner"></span> Updating…'; }
+    else if (b.id === 'addlist') {
+      const name = $('#ln').value.trim(), url = $('#lu').value.trim();
+      if (!/^https?:\/\//.test(url)) { $('#lu').focus(); return; }
+      cfg.filter_lists.push({ name: name || hostOf(url), url, enabled: true });
+      save(); render();
+    } else if (b.dataset.rmlist !== undefined) {
+      cfg.filter_lists.splice(+b.dataset.rmlist, 1); save(); render();
+    } else if (b.id === 'addallow') {
+      const h = $('#ah').value.trim().toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(/^www\./, '');
+      if (h) { cfg.allowlist.push(h); save(); render(); }
+    } else if (b.dataset.rmallow !== undefined) {
+      cfg.allowlist.splice(+b.dataset.rmallow, 1); save(); render();
+    } else if (b.dataset.clear) {
+      const what = b.dataset.clear;
+      const msg = { history: 'Clear all browsing history?', browsing: 'Clear all cookies, cache and site data? You will be signed out of websites.' }[what];
+      const label = { history: 'Clear history', browsing: 'Clear site data' }[what];
+      (msg ? ask(msg, label) : Promise.resolve(true)).then(ok => { if (ok) { send({ cmd: 'clear', what }); b.textContent = 'Cleared'; b.disabled = true; } });
+    } else if (b.id === 'reset') {
+      ask('Reset all settings to their defaults?', 'Reset').then(ok => { if (ok) { send({ cmd: 'settings_reset' }); setTimeout(() => send({ cmd: 'settings_get' }), 150); rendered = false; } });
+    }
+  });
+  main.addEventListener('cancel', e => { if (e.target.id === 'wpfile') render(); }, true);
+  main.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && e.target.id === 'lu') $('#addlist').click();
+    if (e.key === 'Enter' && e.target.id === 'ah') $('#addallow').click();
+  });
+
+  // highlight the section in view
+  const spy = () => {
+    let cur = SECTIONS[0][0];
+    for (const [id] of SECTIONS) { const el = document.getElementById(id); if (el && el.getBoundingClientRect().top < 120) cur = id; }
+    $$('#nav a').forEach(a => a.classList.toggle('on', a.dataset.sec === cur));
+  };
+  window.addEventListener('scroll', spy, { passive: true });
+
+  window.jumpbox = {
+    onData(d) {
+      D = d;
+      applyLook(d);
+      // Only hold off re-rendering while the user is typing into a text field.
+      const ae = document.activeElement;
+      const typing = ae && (ae.tagName === 'TEXTAREA' || (ae.tagName === 'INPUT' && /^(text|number|url|search)$/.test(ae.type)));
+      if (!rendered || !typing) { cfg = JSON.parse(JSON.stringify(d.settings)); render(); spy(); }
+      else {
+        const st = $('#lstatus');
+        if (st) st.textContent = `${fmtNum(d.shield.rules)} rules · ${d.shield.status}`;
+      }
+      if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView();
+    },
+    refresh() { send({ cmd: 'settings_get' }); },
+    onDefault(v) {
+      DEF = v;
+      defBusy = false;
+      if (typeof v.message === 'string') defMsg = v.message;
+      if (v.isDefault) defMsg = '';
+      paintDefault();
+    },
+    onError(msg) {
+      const t = $('#toast'); t.textContent = msg; t.classList.add('show');
+      clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.classList.remove('show'); t.textContent = 'Saved'; }, 4000);
+    },
+  };
+  send({ cmd: 'settings_get' });
+  send({ cmd: 'default_status' });
+  // Coming back from Windows' Default apps page: re-check.
+  window.addEventListener('focus', () => send({ cmd: 'default_status' }));
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) send({ cmd: 'default_status' }); });
+})();
+</script>
+</body>
+</html>

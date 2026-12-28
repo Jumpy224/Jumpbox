@@ -1,0 +1,132 @@
+/* Shared look for every jumpbox:// page. Minimal, theme-aware. */
+:root, [data-theme="dark"] {
+  --bg: #1c1d20;
+  --bg2: #232428;
+  --surface: #2b2c31;
+  --surface2: #34353b;
+  --hover: rgba(255, 255, 255, .07);
+  --active: rgba(255, 255, 255, .12);
+  --border: rgba(255, 255, 255, .09);
+  --text: #e9e9ec;
+  --muted: #9b9ca4;
+  --accent: #ec6f32;
+  --accent-soft: rgba(236, 111, 50, .16);
+  --ok: #4cc38a;
+  --bad: #e5534b;
+  --private: #9d7cf4;
+  --shadow: 0 6px 24px rgba(0, 0, 0, .35);
+  color-scheme: dark;
+}
+[data-theme="light"] {
+  --bg: #f3f3f5;
+  --bg2: #e9e9ed;
+  --surface: #ffffff;
+  --surface2: #f0f0f3;
+  --hover: rgba(0, 0, 0, .05);
+  --active: rgba(0, 0, 0, .09);
+  --border: rgba(0, 0, 0, .1);
+  --text: #1d1e22;
+  --muted: #676873;
+  --accent: #d25a1e;
+  --accent-soft: rgba(210, 90, 30, .12);
+  --ok: #1f9d63;
+  --bad: #cf3a32;
+  --private: #7653e0;
+  --shadow: 0 6px 24px rgba(0, 0, 0, .12);
+  color-scheme: light;
+}
+/* Accent colours (Settings → Appearance). */
+[data-accent="green"]  { --accent: #3ecf8e; --on-accent: #062014; }
+[data-accent="orange"] { --accent: #ec6f32; --on-accent: #fff; }
+[data-accent="cyan"]   { --accent: #38bdf8; --on-accent: #04202e; }
+[data-accent="purple"] { --accent: #a78bfa; --on-accent: #1a1033; }
+[data-accent="red"]    { --accent: #f87171; --on-accent: #2a0707; }
+[data-theme="light"][data-accent="green"]  { --accent: #15945a; --on-accent: #fff; }
+[data-theme="light"][data-accent="orange"] { --accent: #d25a1e; --on-accent: #fff; }
+[data-theme="light"][data-accent="cyan"]   { --accent: #0284c7; --on-accent: #fff; }
+[data-theme="light"][data-accent="purple"] { --accent: #7c3aed; --on-accent: #fff; }
+[data-theme="light"][data-accent="red"]    { --accent: #dc2626; --on-accent: #fff; }
+[data-accent] { --accent-soft: color-mix(in srgb, var(--accent) 16%, transparent); }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; padding: 0; }
+body {
+  background: var(--bg);
+  color: var(--text);
+  font: 13px/1.4 "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Noto Sans", Ubuntu, Cantarell, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+button {
+  font: inherit; color: inherit; background: none; border: 0; cursor: default;
+}
+input, textarea, select {
+  font: inherit; color: var(--text);
+  background: var(--surface2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 7px 10px;
+  outline: none;
+}
+input:focus, textarea:focus, select:focus { border-color: var(--accent); }
+svg.i { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+svg.i.fill { fill: currentColor; }
+a { color: var(--accent); text-decoration: none; }
+.btn {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 7px 12px; border-radius: 8px;
+  background: var(--surface2); border: 1px solid var(--border);
+}
+.btn:hover { background: var(--active); }
+.btn.primary { background: var(--accent); color: var(--on-accent, #fff); border-color: transparent; }
+.btn.primary:hover { filter: brightness(1.08); }
+.btn.danger { color: var(--bad); }
+.icon-btn {
+  width: 30px; height: 30px; border-radius: 8px;
+  display: inline-flex; align-items: center; justify-content: center;
+  color: var(--muted); flex: none; position: relative;
+}
+.icon-btn:hover:not(:disabled) { background: var(--hover); color: var(--text); }
+.icon-btn:active:not(:disabled) { background: var(--active); }
+.icon-btn:disabled { opacity: .35; }
+.muted { color: var(--muted); }
+.switch { position: relative; display: inline-block; width: 34px; height: 20px; flex: 0 0 34px; }
+.switch input { opacity: 0; width: 0; height: 0; position: absolute; }
+.switch span {
+  position: absolute; inset: 0; border-radius: 20px; background: var(--surface2);
+  border: 1px solid var(--border); transition: background .15s;
+}
+.switch span::after {
+  content: ""; position: absolute; width: 14px; height: 14px; left: 2px; top: 2px;
+  border-radius: 50%; background: var(--muted); transition: transform .15s, background .15s;
+}
+.switch input:checked + span { background: var(--accent); border-color: transparent; }
+.switch input:checked + span::after { transform: translateX(14px); background: var(--on-accent, #fff); }
+::-webkit-scrollbar { width: 10px; height: 10px; }
+::-webkit-scrollbar-thumb { background: var(--active); border-radius: 10px; border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-track { background: transparent; }
+.fav { width: 16px; height: 16px; flex: none; border-radius: 3px; object-fit: contain; }
+.spinner {
+  width: 14px; height: 14px; flex: none; border-radius: 50%;
+  border: 2px solid var(--active); border-top-color: var(--accent);
+  animation: spin .7s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+
+/* In-page confirmation (system dialogs get clipped inside narrow webviews like the sidebar). */
+.jb-ask { position: fixed; inset: 0; z-index: 1000; display: flex; align-items: center; justify-content: center;
+          background: rgba(0, 0, 0, .45); padding: 12px; }
+.jb-ask-box { width: 100%; max-width: 340px; background: var(--surface); border: 1px solid var(--border);
+              border-radius: 12px; padding: 16px; box-shadow: var(--shadow); }
+.jb-ask-box p { margin: 0 0 14px; overflow-wrap: anywhere; }
+.jb-ask-btns { display: flex; gap: 8px; justify-content: flex-end; flex-wrap: wrap; }
+.btn.danger-fill { background: var(--bad); color: #fff; border-color: transparent; }
+.btn.danger-fill:hover { filter: brightness(1.08); }
+
+/* Tab group colours */
+.gc-green  { --gc: #3ecf8e; }
+.gc-cyan   { --gc: #38bdf8; }
+.gc-purple { --gc: #a78bfa; }
+.gc-orange { --gc: #f0883e; }
+.gc-red    { --gc: #f87171; }
+.gc-yellow { --gc: #e3c341; }
+[class*="gc-"].g, [class*="gc-"].grp { background: color-mix(in srgb, var(--gc) 24%, transparent); color: var(--text); }

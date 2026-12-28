@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-accent="green">
+<head>
+<meta charset="utf-8">
+<title>No secure connection</title>
+<link rel="stylesheet" href="/common.css">
+<script src="/common.js"></script>
+<style>
+  body { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 24px; }
+  main { max-width: 520px; }
+  h1 { font-size: 22px; margin: 0 0 10px; }
+  p { line-height: 1.55; color: var(--muted); overflow-wrap: anywhere; }
+  b { color: var(--text); }
+  .row { display: flex; gap: 8px; margin-top: 20px; flex-wrap: wrap; }
+</style>
+</head>
+<body><main>
+  <h1>No secure connection</h1>
+  <p id="m"></p>
+  <p>On an unencrypted page, anyone on the same network can read or change what you see and type.</p>
+  <div class="row"><button class="btn primary" id="back">Go back</button><button class="btn" id="go">Open without encryption</button></div>
+</main>
+<script>
+(() => {
+  const url = new URLSearchParams(location.search).get('u') || '';
+  const host = hostOf(url);
+  $('#m').innerHTML = host ? `Jumpbox tried HTTPS for <b>${esc(host)}</b> and couldn't connect. HTTPS-only is on, so it stopped there.`
+    : 'This page has no address to open any more.';
+  $('#go').hidden = !/^http:\/\//.test(url);
+  $('#go').onclick = () => { $('#go').disabled = true; send({ cmd: 'http_allow', url }); };
+  $('#back').onclick = () => { if (history.length > 1) history.back(); else send({ cmd: 'navigate', input: 'jumpbox://newtab' }); };
+  window.jumpbox = { onData: applyLook };
+  send({ cmd: 'look_get' });
+})();
+</script>
+</body>
+</html>
