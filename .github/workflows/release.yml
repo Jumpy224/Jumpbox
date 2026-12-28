@@ -1,0 +1,52 @@
+name: Release
+
+# Push a tag such as v0.5.0 to build, sign and publish that version.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Tag matches the version, and a release key is set
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          [ "v$version" = "$GITHUB_REF_NAME" ] || { echo "Tag $GITHUB_REF_NAME, but Cargo.toml says $version"; exit 1; }
+          grep -q '^RW' assets/update.pub || { echo "assets/update.pub has no key"; exit 1; }
+
+  build:
+    needs: check
+    uses: ./.github/workflows/build.yml
+
+  publish:
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Sign
+        env:
+          SIGNING_KEY: ${{ secrets.JUMPBOX_SIGNING_KEY }}
+        run: |
+          sudo apt-get update && sudo apt-get install -y minisign
+          python3 tools/make_manifest.py "${GITHUB_REF_NAME#v}" dist
+          key=$(mktemp); trap 'rm -f "$key"' EXIT
+          printf '%s\n' "$SIGNING_KEY" > "$key"
+          minisign -S -s "$key" -m dist/update.json -t "Jumpbox $GITHUB_REF_NAME"
+          # Fails here, not on people's machines, if the key isn't the one built into Jumpbox.
+          minisign -V -p assets/update.pub -m dist/update.json
+          cat dist/update.json
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --title "Jumpbox ${GITHUB_REF_NAME#v}" --generate-notes --verify-tag

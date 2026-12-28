@@ -343,7 +343,7 @@ fn download(url: &str) -> Result<String, String> {
         .into();
     let mut resp = agent
         .get(url)
-        .header("User-Agent", "Jumpbox/0.2 (filter list updater)")
+        .header("User-Agent", concat!("Jumpbox/", env!("CARGO_PKG_VERSION"), " (filter list updater)"))
         .call()
         .map_err(|e| e.to_string())?;
     resp.body_mut()

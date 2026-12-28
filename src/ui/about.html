@@ -43,9 +43,9 @@
   const K = [
     ['New tab', 'Ctrl+T'], ['New private tab', 'Ctrl+Shift+N'], ['Close tab', 'Ctrl+W'], ['Reopen closed tab', 'Ctrl+Shift+T'],
     ['Next / previous tab', 'Ctrl+Tab / Ctrl+Shift+Tab'], ['Go to tab 1–8 / last tab', 'Ctrl+1…8 / Ctrl+9'],
-    ['Focus address bar', 'Ctrl+L / Alt+D'], ['Bookmark page', 'Ctrl+D'], ['Bookmarks / History / Downloads', 'Ctrl+B / Ctrl+H / Ctrl+J'],
+    ['Focus address bar', 'Ctrl+L / Alt+D'], ['Command palette', 'Ctrl+K / Ctrl+Shift+P'], ['Bookmark page', 'Ctrl+D'], ['Bookmarks / History / Downloads', 'Ctrl+B / Ctrl+H / Ctrl+J'],
     ['Toggle bookmarks bar', 'Ctrl+Shift+B'], ['Zoom in / out / reset', 'Ctrl+= / Ctrl+- / Ctrl+0'], ['Reload', 'F5 / Ctrl+R'],
-    ['Back / Forward', 'Alt+Left / Alt+Right'], ['Home', 'Alt+Home'], ['Find in page', 'Ctrl+F (Windows)'], ['Print', 'Ctrl+P'],
+    ['Back / Forward', 'Alt+Left / Alt+Right'], ['Home', 'Alt+Home'], ['Find in page', 'Ctrl+F'], ['Print', 'Ctrl+P'],
     ['Full screen', 'F11'], ['Developer tools', 'F12'], ['Settings', 'Ctrl+,'], ['Open address in new tab', 'Alt+Enter in the address bar'],
     ['Close tab', 'Middle-click the tab'], ['Open link / bookmark in background tab', 'Middle-click or Ctrl+click'],
   ];
@@ -55,6 +55,7 @@
       applyLook(d);
       $('#ver').textContent = 'Version ' + d.version;
       $('#info').innerHTML = [
+        ['Licence', 'MIT © Jumpy'],
         ['Rendering engine', d.engine],
         ['Ad blocker', `${fmtNum(d.shield.rules)} rules — ${d.shield.status}`],
         ['Ads and trackers blocked', fmtNum(d.shield.total)],

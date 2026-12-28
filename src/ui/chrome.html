@@ -55,6 +55,10 @@
                           background: var(--gc); border: 1.5px solid var(--bg); }
   #sess { font-size: 11.5px; padding: 2px 8px; border-radius: 6px; white-space: nowrap; max-width: 130px; overflow: hidden; text-overflow: ellipsis; flex: none; }
   #proxy { height: 24px; padding: 0 9px; margin: 0 4px; border-radius: 7px; font-size: 11px; font-weight: 600; color: var(--muted); background: var(--hover); flex: none; }
+  #update { height: 24px; padding: 0 10px; margin: 0 2px; border-radius: 7px; font-size: 11.5px; font-weight: 600; flex: none;
+            color: var(--on-accent, #fff); background: var(--accent); }
+  #update.busy { color: var(--muted); background: var(--hover); }
+  #update.bad { color: #fff; background: var(--bad); }
   #proxy:hover { background: var(--active); }
   #proxy.on { color: #f0883e; background: rgba(240, 136, 62, .14); }
   #proxy.live { color: #1c1206; background: #f0883e; }
@@ -143,6 +147,7 @@
       <button id="zoom" title="Reset zoom" hidden></button>
       <button class="icon-btn" id="star" title="Bookmark this page (Ctrl+D)"></button>
     </div>
+    <button id="update" hidden></button>
     <button id="proxy" hidden>Proxy</button>
     <button class="icon-btn" id="shield" title="Ad blocker"><span class="badge" id="shieldcount"></span></button>
     <button class="icon-btn" id="dl" title="Downloads (Ctrl+J)"><span class="badge" id="dlcount"></span></button>
@@ -306,6 +311,15 @@
     const se = $('#sess');
     se.hidden = !S.session;
     if (S.session) { se.textContent = S.session.name; se.className = 'g gc-' + S.session.color; se.title = 'Isolated session: its own cookies and storage'; }
+    const up = $('#update'), U = S.update;
+    up.hidden = !U.version;
+    up.className = U.state === 'installing' ? 'busy' : U.state === 'failed' ? 'bad' : '';
+    up.disabled = U.state === 'installing';
+    up.textContent = U.state === 'installing' ? 'Updating…' : U.state === 'ready' ? 'Restart to update'
+      : U.state === 'failed' ? 'Update failed' : `Update to ${U.version}`;
+    up.title = U.state === 'failed' ? `${U.error}\nClick to try again.`
+      : U.state === 'ready' ? `Jumpbox ${U.version} is installed. Click to restart now; your tabs come back.`
+      : `Jumpbox ${U.version} is available. Click to install it.`;
     const px = $('#proxy'), P = S.proxy;
     px.hidden = !P.show;
     px.classList.toggle('on', P.on);
@@ -474,6 +488,7 @@
   $('#fwd').onclick = () => send({ cmd: 'forward' });
   $('#reload').onclick = () => send({ cmd: $('#reload').dataset.loading ? 'stop' : 'reload' });
   $('#home').onclick = () => send({ cmd: 'home' });
+  $('#update').onclick = () => send({ cmd: 'update' });
   $('#proxy').onclick = () => send({ cmd: 'proxy' });
   $('#star').onclick = () => send({ cmd: 'bookmark' });
   $('#zoom').onclick = () => send({ cmd: 'zoom_reset' });

@@ -87,6 +87,19 @@ Windows 10/11 already include the WebView2 runtime.
 - Downloads go straight to your Downloads folder with de-duplicated names
 - `mailto:` / `magnet:` etc. are handed to the OS
 
+## Updates
+
+Jumpbox asks GitHub for a newer release every 12 hours (Settings → About to turn it off or
+check now). When there is one, a button appears in the toolbar. Nothing is installed until you
+click it, and it takes effect after a restart. The replaced version is kept next to the new one:
+run `rollback.sh` on Linux, or swap in `Jumpbox-previous.exe` on Windows.
+
+Each release has an `update.json` with the size and SHA-256 of the programs, signed with
+[minisign](https://jedisct1.github.io/minisign/). Jumpbox refuses anything that isn't signed by
+the key built into it, isn't newer than itself, or doesn't match the signed hash.
+
+To publish a version: set it in `Cargo.toml`, commit, then push a matching tag (`v1.2.3`).
+
 ## Performance notes
 
 Page rendering speed comes from the engine (WebView2 is Chromium-based). What Jumpbox does
@@ -186,6 +199,7 @@ src/
   palette.rs   command palette and naming prompt
   find.rs      find in page (Linux)
   isolate.rs   security levels, isolated sessions, proxy switch (+ tests)
+  update.rs    signed updates from GitHub releases (+ tests)
   storage.rs   settings / session / bookmarks / history / downloads persistence
   pages.rs     jumpbox:// internal pages and URL helpers
   ui/          chrome.html (tabs + toolbar), sidebar.html, newtab.html, settings.html,
@@ -207,3 +221,8 @@ only `jumpbox://` pages may send privileged commands (settings, clearing data).
 - No browser extensions, no sync, single window.
 - Rendering speed is the engine's (WebView2 is Chromium-based); Jumpbox's job is to keep
   the shell around it small and to stop unneeded tabs from using memory.
+
+## Licence
+
+MIT, see [LICENSE](LICENSE). The libraries it uses keep their own licences, listed in
+[THIRD-PARTY-LICENSES.txt](THIRD-PARTY-LICENSES.txt).

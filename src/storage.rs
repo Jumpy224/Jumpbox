@@ -86,6 +86,8 @@ pub struct Settings {
     pub tab_sleep_minutes: u32,
     /// Restored tabs only load when first selected.
     pub lazy_restore: bool,
+    /// Look for new versions every 12 hours. Installing always takes a click.
+    pub update_check: bool,
     /// Freeze scripts/timers in tabs that have been in the background for a minute (Windows).
     pub freeze_background_tabs: bool,
     /// Empty = system Downloads folder.
@@ -154,6 +156,7 @@ impl Default for Settings {
             list_update_hours: 12,
             tab_sleep_minutes: 30,
             lazy_restore: true,
+            update_check: true,
             freeze_background_tabs: true,
             download_dir: String::new(),
             default_zoom: 1.0,
@@ -463,6 +466,8 @@ pub struct Downloads {
 #[serde(default)]
 pub struct Stats {
     pub total_blocked: u64,
+    /// When we last looked for a new version (Unix time).
+    pub last_update_check: u64,
 }
 
 pub struct Store {

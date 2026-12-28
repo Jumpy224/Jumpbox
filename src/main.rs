@@ -24,6 +24,7 @@ mod pages;
 mod palette;
 mod shield;
 mod storage;
+mod update;
 #[cfg(target_os = "linux")]
 mod lin;
 #[cfg(target_os = "linux")]
@@ -61,6 +62,7 @@ pub enum UserEvent {
     ChromeIpc(String),
     SidebarIpc(String),
     PaletteIpc(String),
+    Update(update::Event),
     #[cfg(target_os = "linux")]
     FindResult { tab: u64, count: u32 },
     TabIpc { tab: u64, uri: String, body: String },
@@ -167,6 +169,11 @@ struct App {
     last_chrome_push: Instant,
     last_chrome_state: String,
     last_sidebar_state: String,
+    update: update::State,
+    /// This program's path, taken at startup (it changes meaning once we've been replaced).
+    program: Option<PathBuf>,
+    /// Start again after quitting.
+    restart: bool,
     /// Removes instance.json when we exit.
     instance: Option<instance::InstanceGuard>,
     /// Current download folder, read by the Linux download handler when a download starts.
@@ -1218,6 +1225,7 @@ impl App {
             "findOpen": self.find_open,
             "session": t.map(|t| self.session_json(t)),
             "proxied": t.is_some_and(|t| self.proxied(t)),
+            "update": self.update_json(),
             "proxy": { "show": isolate::SUPPORTED && self.settings().testing_tools, "on": self.settings().proxy_active(),
                        "url": self.settings().proxy_url, "all": self.settings().proxy_all_tabs },
             "compact": self.settings().compact_toolbar,
@@ -1723,6 +1731,7 @@ impl App {
             ["main", action] => match *action {
                 "palette" => self.toggle_palette(),
                 "isolated" => self.open_isolated("", None),
+                "update" => return self.update_action(),
                 "proxy" => self.toggle_proxy(),
                 "level_basic" => self.set_level("basic"),
                 "level_standard" => self.set_level("standard"),
@@ -2150,6 +2159,7 @@ impl App {
             "move_tab" => self.move_tab(u64_of(&m, "id"), u64_of(&m, "to") as usize),
             "mute_tab" => self.toggle_mute(u64_of(&m, "id")),
             "tab_menu" => self.tab_menu(u64_of(&m, "id"), f64_of(&m, "x"), f64_of(&m, "y")),
+            "update" => return self.update_action(),
             "proxy" => self.toggle_proxy(),
             "group_menu" => self.group_menu(u64_of(&m, "id"), f64_of(&m, "x"), f64_of(&m, "y")),
             "group_toggle" => self.toggle_group(u64_of(&m, "id")),
@@ -2381,6 +2391,7 @@ impl App {
             return false;
         }
         match cmd {
+            "update" => return self.update_action(),
             "http_allow" => {
                 let url = str_of(&m, "url").to_string();
                 self.allow_http(tab, &url);
@@ -2439,6 +2450,7 @@ impl App {
                     "accent": self.settings().accent,
                     "settings": self.settings(),
                     "level": self.settings().level(),
+                    "update": self.update_json(),
                     "proxyLocal": isolate::is_loopback(&self.settings().proxy_url),
                     "defaults": storage::default_filter_lists(),
                     "shield": {"status": status, "rules": rules, "updating": updating,
@@ -2730,6 +2742,7 @@ impl App {
         if self.last_list_check.elapsed() > Duration::from_secs(3600) {
             self.last_list_check = Instant::now();
             self.maybe_refresh_lists();
+            self.maybe_check_updates();
         }
     }
 
@@ -2738,6 +2751,7 @@ impl App {
         match ev {
             UserEvent::ChromeIpc(b) => return self.on_chrome_ipc(&b),
             UserEvent::SidebarIpc(b) => return self.on_sidebar_ipc(&b),
+            UserEvent::Update(ev) => self.on_update(ev),
             UserEvent::PaletteIpc(b) => return self.on_palette_ipc(&b),
             #[cfg(target_os = "linux")]
             UserEvent::FindResult { tab, count } => {
@@ -2871,6 +2885,7 @@ fn main() {
         instance::Launch::Primary(p) => p,
     };
 
+    let program = std::env::current_exe().ok();
     let store = Store::load();
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
@@ -2980,6 +2995,9 @@ fn main() {
         last_chrome_push: Instant::now(),
         last_chrome_state: String::new(),
         last_sidebar_state: String::new(),
+        update: Default::default(),
+        program: program.clone(),
+        restart: false,
         instance: None,
         #[cfg(target_os = "linux")]
         download_dir_cell: Rc::new(RefCell::new(PathBuf::new())),
@@ -3076,6 +3094,7 @@ fn main() {
     app.layout();
     app.update_window_title();
     app.maybe_refresh_lists();
+    app.maybe_check_updates();
     std::thread::spawn(defaultbrowser::refresh_if_registered);
 
     event_loop.run(move |event, _target, control_flow| {
@@ -3114,6 +3133,9 @@ fn main() {
             app.session_dirty = true;
             app.flush();
             app.instance.take();
+            if let (true, Some(p)) = (std::mem::take(&mut app.restart), &app.program) {
+                update::relaunch(p);
+            }
             *control_flow = ControlFlow::Exit;
         }
     });

@@ -5,19 +5,20 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: build-${{ github.ref }}
+  group: build-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   linux:
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Install libraries
         run: |
           sudo apt-get update
@@ -31,19 +32,23 @@ jobs:
       - name: Package
         run: |
           mkdir -p pkg/jumpbox
-          cp target/release/jumpbox assets/jumpbox.png packaging/linux/*.sh pkg/jumpbox/
+          cp target/release/jumpbox assets/jumpbox.png packaging/linux/*.sh LICENSE THIRD-PARTY-LICENSES.txt pkg/jumpbox/
           chmod +x pkg/jumpbox/jumpbox pkg/jumpbox/*.sh
           tar czf jumpbox-linux-x86_64.tar.gz -C pkg jumpbox
-      - uses: actions/upload-artifact@v4
+          # The bare program, for the updater
+          cp target/release/jumpbox jumpbox-linux-x86_64
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: jumpbox-linux-x86_64
-          path: jumpbox-linux-x86_64.tar.gz
+          path: |
+            jumpbox-linux-x86_64.tar.gz
+            jumpbox-linux-x86_64
           if-no-files-found: error
 
   windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Update Rust
         run: |
           rustup update stable
@@ -57,9 +62,14 @@ jobs:
         run: |
           New-Item -ItemType Directory pkg/Jumpbox | Out-Null
           Copy-Item target/release/jumpbox.exe pkg/Jumpbox/Jumpbox.exe
-          Copy-Item packaging/windows/README.txt pkg/Jumpbox/
-      - uses: actions/upload-artifact@v4
+          Copy-Item packaging/windows/README.txt,LICENSE,THIRD-PARTY-LICENSES.txt pkg/Jumpbox/
+          Compress-Archive pkg/Jumpbox jumpbox-windows-x86_64.zip
+          # The bare program, for the updater
+          Copy-Item target/release/jumpbox.exe jumpbox-windows-x86_64.exe
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: jumpbox-windows-x86_64
-          path: pkg
+          path: |
+            jumpbox-windows-x86_64.zip
+            jumpbox-windows-x86_64.exe
           if-no-files-found: error

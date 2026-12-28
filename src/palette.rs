@@ -194,6 +194,15 @@ impl App {
         add("main:devtools".into(), "Developer tools", "F12");
         add("main:fullscreen".into(), "Full screen", "F11");
         add("main:settings".into(), "Settings", "Ctrl+,");
+        if crate::update::supported() {
+            use crate::update::State;
+            let label = match &self.update {
+                State::Available(m) | State::Failed(_, Some(m)) => format!("Update Jumpbox to {}", m.version),
+                State::Ready(v) => format!("Restart to finish updating to {v}"),
+                _ => "Check for updates".into(),
+            };
+            add("main:update".into(), &label, "");
+        }
         add("main:about".into(), "About Jumpbox", "");
         add("main:quit".into(), "Quit Jumpbox", "");
         v

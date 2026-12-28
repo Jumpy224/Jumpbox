@@ -78,6 +78,21 @@
     btns.innerHTML = parts.join('');
   }
 
+  function paintUpdate() {
+    const U = D.update, st = $('#upstatus'), b = $('#upbtn');
+    if (!st) return;
+    const last = U.last ? 'Last checked ' + new Date(U.last * 1000).toLocaleString() : 'Not checked yet';
+    st.textContent = !U.supported ? 'This build has no release key, so it can\'t update itself' : ({
+      idle: last, checking: 'Checking…', current: 'You have the latest version. ' + last,
+      available: `Version ${U.version} is available`, installing: `Installing ${U.version}…`,
+      ready: `Version ${U.version} is installed and starts with the next restart`, failed: 'Failed: ' + U.error,
+    })[U.state];
+    b.hidden = !U.supported;
+    b.disabled = U.state === 'checking' || U.state === 'installing';
+    b.textContent = U.state === 'ready' ? 'Restart now' : U.version ? (U.state === 'failed' ? 'Try again' : 'Install') : 'Check now';
+    b.classList.toggle('primary', !!U.version);
+  }
+
   const save = () => {
     send({ cmd: 'settings_save', settings: cfg });
     const t = $('#toast'); t.classList.add('show');
@@ -189,10 +204,14 @@
 
     <section id="about"><h2>About</h2><div class="card">
       ${item('Jumpbox ' + esc(D.version), 'Rendering engine: ' + esc(D.engine), `<a class="btn" href="/" onclick="send({cmd:'open',url:'jumpbox://about'});return false">${icon('info')} About</a>`)}
+      <div class="item"><div class="lbl">Updates<small id="upstatus"></small></div><button class="btn" id="upbtn"></button></div>
+      ${D.update.supported ? item('Check for updates automatically', 'Every 12 hours. Asks GitHub for the latest version; nothing is installed until you click.', sw('update_check', s.update_check)) : ''}
+      ${item('Licence', 'MIT © Jumpy. Uses open-source libraries, listed in THIRD-PARTY-LICENSES.txt.', '')}
       ${item('Profile folder', esc(D.dataDir), '')}
     </div></section>`;
     rendered = true;
     paintDefault();
+    paintUpdate();
   }
 
   // ---------- events (delegated)
@@ -251,6 +270,7 @@
         .then(ok => { if (ok) send({ cmd: 'default_unregister' }); });
       return;
     }
+    if (b.id === 'upbtn') { send({ cmd: 'update' }); return; }
     if (b.dataset.level) { send({ cmd: 'set_level', level: b.dataset.level }); return; }
     if (b.id === 'unhide') { send({ cmd: 'newtab_unhide' }); cfg.newtab_hidden = []; render(); return; }
     if (b.id === 'wppick') { $('#wpfile').click(); return; }
@@ -305,6 +325,7 @@
       if (location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView();
     },
     refresh() { send({ cmd: 'settings_get' }); },
+    onUpdate(u) { if (D) { D.update = u; paintUpdate(); } },
     onDefault(v) {
       DEF = v;
       defBusy = false;
