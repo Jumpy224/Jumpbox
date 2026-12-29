@@ -98,7 +98,8 @@ Each release has an `update.json` with the size and SHA-256 of the programs, sig
 [minisign](https://jedisct1.github.io/minisign/). Jumpbox refuses anything that isn't signed by
 the key built into it, isn't newer than itself, or doesn't match the signed hash.
 
-To publish a version: set it in `Cargo.toml`, commit, then push a matching tag (`v1.2.3`).
+To publish a version: raise it in `Cargo.toml`, push to `main`, then on GitHub choose
+Actions → Release → Run workflow.
 
 ## Performance notes
 

@@ -1,9 +1,11 @@
 name: Release
 
-# Push a tag such as v0.5.0 to build, sign and publish that version.
+# Actions -> Release -> Run workflow: builds, signs and publishes the version in Cargo.toml.
 on:
-  push:
-    tags: ["v*"]
+  workflow_dispatch:
+
+concurrency:
+  group: release
 
 permissions:
   contents: read
@@ -11,23 +13,33 @@ permissions:
 jobs:
   check:
     runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - name: Tag matches the version, and the release key is set up
+      - name: This version is new, and the release key is set up
+        id: version
         env:
           SIGNING_KEY: ${{ secrets.JUMPBOX_SIGNING_KEY }}
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-          [ "v$version" = "$GITHUB_REF_NAME" ] || { echo "Tag $GITHUB_REF_NAME, but Cargo.toml says $version"; exit 1; }
+          [ "$GITHUB_REF" = refs/heads/main ] || { echo "Releases are made from main"; exit 1; }
+          echo "$version" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "Bad version: $version"; exit 1; }
+          if git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null; then
+            echo "v$version is already released. Raise the version in Cargo.toml first."; exit 1
+          fi
           grep -q '^RW' assets/update.pub || { echo "assets/update.pub has no key"; exit 1; }
           [ -n "$SIGNING_KEY" ] || { echo "The JUMPBOX_SIGNING_KEY secret is missing"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
   build:
     needs: check
     uses: ./.github/workflows/build.yml
 
   publish:
-    needs: build
+    needs: [check, build]
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -42,14 +54,14 @@ jobs:
           SIGNING_KEY: ${{ secrets.JUMPBOX_SIGNING_KEY }}
         run: |
           sudo apt-get update && sudo apt-get install -y minisign
-          python3 tools/make_manifest.py "${GITHUB_REF_NAME#v}" dist
+          python3 tools/make_manifest.py "$VERSION" dist
           key=$(mktemp); trap 'rm -f "$key"' EXIT
           printf '%s\n' "$SIGNING_KEY" > "$key"
-          minisign -S -s "$key" -m dist/update.json -t "Jumpbox $GITHUB_REF_NAME"
+          minisign -S -s "$key" -m dist/update.json -t "Jumpbox $VERSION"
           # Fails here, not on people's machines, if the key isn't the one built into Jumpbox.
           minisign -V -p assets/update.pub -m dist/update.json
           cat dist/update.json
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --title "Jumpbox ${GITHUB_REF_NAME#v}" --generate-notes --verify-tag
+        run: gh release create "v$VERSION" dist/* --target "$GITHUB_SHA" --title "Jumpbox $VERSION" --generate-notes
