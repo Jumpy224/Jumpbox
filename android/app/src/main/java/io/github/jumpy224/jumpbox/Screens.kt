@@ -43,6 +43,15 @@ class Screens(private val app: MainActivity) {
             return scroll(body)
         }
         body.addView(ui.icon(R.drawable.icon_front, 0).apply { imageTintList = null }, ui.lp(110, 110).apply { gravity = Gravity.CENTER_HORIZONTAL })
+        // Pages are drawn by a part of Android that updates through the Play Store. If that has
+        // stopped, private tabs don't work and known security holes stay open.
+        val engine = WebView.getCurrentWebViewPackage()
+        if ((engine?.versionName?.substringBefore('.')?.toIntOrNull() ?: 999) < 120) {
+            body.addView(ui.item(ui.drawable(R.drawable.i_warning, p.bad), "Android System WebView is out of date", "Tap to update it. Until then browsing is less safe.") {
+                runCatching { app.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=${engine?.packageName}"))) }
+                    .onFailure { Toast.makeText(app, "Update Android System WebView from your app store", Toast.LENGTH_LONG).show() }
+            }.apply { background = ui.press(ui.round(p.surface, 14)) }, ui.lp(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = ui.dp(8); bottomMargin = ui.dp(8) })
+        }
         val n = app.blockedTotal()
         if (n > 0) body.addView(ui.text("%,d ads and trackers blocked".format(n), 13.5, p.muted).apply { gravity = Gravity.CENTER }, ui.lp(MATCH_PARENT, WRAP_CONTENT))
         val shown = store.bookmarks.take(12)
