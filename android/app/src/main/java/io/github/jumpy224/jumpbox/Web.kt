@@ -47,6 +47,9 @@ class Web(private val app: MainActivity) {
     private var privateProfile: String? = null
     private val main = Handler(Looper.getMainLooper())
 
+    /** Secure only because the user said so: not something to show a padlock for. */
+    fun isUnverified(host: String) = accepted.any { it.first == host }
+
     val canBePrivate get() = WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
 
     init {
@@ -268,7 +271,7 @@ class Web(private val app: MainActivity) {
 
     private inner class Chrome(val tab: Tab) : WebChromeClient() {
         override fun onProgressChanged(view: WebView, p: Int) {
-            tab.progress = p
+            tab.progress = if (tab.error != null) 100 else p
             app.progress(tab)
         }
 

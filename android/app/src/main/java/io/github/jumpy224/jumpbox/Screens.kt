@@ -146,14 +146,14 @@ class Screens(private val app: MainActivity) {
                     store.allow = (if (on) sites.filter { host != it && !host.endsWith(".$it") } else sites + host).joinToString("\n")
                     app.configureBlocker()
                     d.dismiss()
-                    tab.web?.reload()
+                    app.reloadFresh(tab)
                 })
             }
             body.addView(ui.toggle("Block ads everywhere", null, store.adblock) { on ->
                 store.adblock = on
                 app.configureBlocker()
                 d.dismiss()
-                tab.web?.reload()
+                app.reloadFresh(tab)
             })
         }
     }
@@ -321,9 +321,12 @@ class Screens(private val app: MainActivity) {
     private fun bookmarks() = entries("Bookmarks", { store.bookmarks.toList() }, { it.url.removePrefix("https://") },
         "No bookmarks yet. Add one with the star in the menu.", { store.toggleBookmark(it.url, "") })
 
-    private fun history() = entries("History", { store.history.toList() }, { "${DateUtils.getRelativeTimeSpanString(it.time)} · ${it.url.removePrefix("https://")}" },
+    private fun history() = entries("History", { store.history.toList() }, { "${ago(it.time)} · ${it.url.removePrefix("https://")}" },
         "Pages you visit show up here.", { store.forget(it) },
         ui.iconButton(R.drawable.i_trash, "Clear history") { clearData() })
+
+    private fun ago(t: Long): CharSequence =
+        if (System.currentTimeMillis() - t < DateUtils.MINUTE_IN_MILLIS) "Just now" else DateUtils.getRelativeTimeSpanString(t)
 
     private fun downloads() {
         val body = ui.column()

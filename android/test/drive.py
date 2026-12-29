@@ -27,7 +27,7 @@ PAGE = """<!doctype html><meta name=viewport content="width=device-width"><title
 <script src="https://securepubads.g.doubleclick.net/tag/js/gpt.js" onerror="ad='blocked'" onload="ad='loaded'"></script>
 <script>const seen=document.cookie;document.cookie='seen=1;max-age=9999;path=/';
 setTimeout(()=>fetch('/report?'+new URLSearchParams({page:location.pathname,ad:window.ad||'?',cookie:seen,
-dark:matchMedia('(prefers-color-scheme: dark)').matches,agent:navigator.userAgent,popup:!!window.opener})),1200)</script>"""
+dark:matchMedia('(prefers-color-scheme: dark)').matches,agent:navigator.userAgent,popup:!!window.opener,box:document.getElementById('box').offsetHeight})),1200)</script>"""
 
 
 class Site(http.server.BaseHTTPRequestHandler):
@@ -156,8 +156,9 @@ def flash(what, action, seconds=6):
     rec.wait()
     time.sleep(1)
     adb("pull", "/sdcard/r.mp4", "/tmp/r.mp4")
-    raw = subprocess.run(["ffmpeg", "-loglevel", "error", "-i", "/tmp/r.mp4", "-vf", "scale=40:80,format=gray", "-f", "rawvideo", "-"], capture_output=True).stdout
+    raw = subprocess.run(["ffmpeg", "-loglevel", "error", "-i", "/tmp/r.mp4", "-vf", "crop=iw:ih/2:0:0,scale=40:80,format=gray", "-f", "rawvideo", "-"], capture_output=True).stdout
     frames = [raw[i:i + 3200] for i in range(0, len(raw) - 3199, 3200)]
+    # The top half: below that is the keyboard, which has its own colours.
     white = [i for i, f in enumerate(frames) if sum(p > 200 for p in f) > 3200 * .3]
     check(f"no white flash: {what}", len(frames) > 3 and not white, f"{len(white)} of {len(frames)} frames, at {white[:8]}")
 
@@ -212,6 +213,7 @@ def main():
     go(SITE + "/bare")
     shot("bare")
 
+    check("left-over ad boxes are hidden", last("/bare").get("box") == "0", str(last("/bare")))
     tap("Ad blocker")
     shot("shield")
     check("the shield counts blocks", visible("1 request blocked"))
@@ -249,7 +251,7 @@ def main():
     tap("New private tab", wait=2)
     check("private tabs explain themselves", visible("Private tab"))
     go(SITE + "/private1")
-    check("private tabs start without cookies", last("/private1").get("cookie") == "", str(last("/private1")))
+    check("private tabs start without cookies", last("/private1") and "cookie" not in last("/private1"), str(last("/private1")))
     go(SITE + "/private2")
     check("and keep their own while open", "seen=1" in last("/private2").get("cookie", ""), str(last("/private2")))
     tap("Tabs", wait=2)
@@ -258,7 +260,7 @@ def main():
     tap("Menu")
     tap("New private tab", wait=2)
     go(SITE + "/private3")
-    check("closing private tabs erases them", last("/private3").get("cookie") == "", str(last("/private3")))
+    check("closing private tabs erases them", last("/private3") and "cookie" not in last("/private3"), str(last("/private3")))
     tap("Tabs", wait=2)
     tap("Close private3 title", wait=2)
     back()
@@ -268,6 +270,12 @@ def main():
     back()
 
     go(SITE + "/")
+    tap("Second page", wait=2, long=True)
+    shot("link")
+    tap("Open in new tab", wait=4)
+    check("long-pressing a link opens it in a tab", requests.count("/second") > 1)
+    back(2)
+    check("back closes it again", visible("Mail link"))
     tap("Mail link", wait=2)
     check("app links ask first", visible("Open another app?"))
     tap("Cancel")
@@ -292,6 +300,7 @@ def main():
     tap("Continue until", exact=False, wait=5)
     shot("cert2")
     check("and can be accepted on your own network", visible("over https"))
+    check("without a padlock", visible("Not secure"))
     go(SITE + "/auth", 3)
     check("servers can ask for a password", visible("Sign in to 10.0.2.2"))
     tap("Cancel")
@@ -311,6 +320,7 @@ def main():
         sh("input swipe 500 1500 500 500 300")
     time.sleep(1)
     shot("settings2")
+    check("the full filter lists are in use", any(int(re.match(r"\d+", t)[0]) > 50000 for t, _, _ in nodes() if re.match(r"\d+ rules", t)))
     print("   lists:", [t for t, _, _ in nodes() if "rules." in t])
     back()
 

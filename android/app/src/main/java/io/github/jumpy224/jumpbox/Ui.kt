@@ -149,6 +149,12 @@ class Ui(val c: Context, val p: Palette) {
             setLayout(minOf(c.resources.displayMetrics.widthPixels, dp(560)), WRAP_CONTENT)
             setWindowAnimations(android.R.style.Animation_InputMethod)
             setDimAmount(.5f)
+            if (Build.VERSION.SDK_INT >= 30) {
+                // Reach the bottom edge, behind the gesture bar.
+                attributes = attributes.apply { fitInsetsTypes = 0 }
+                setDecorFitsSystemWindows(false)
+            }
+            isNavigationBarContrastEnforced = false
         }
         d.show()
         return d

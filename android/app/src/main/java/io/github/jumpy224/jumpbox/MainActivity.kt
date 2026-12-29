@@ -398,8 +398,24 @@ class MainActivity : Activity() {
             layoutContent()
             refreshBar()
             progress(tab)
+            main.removeCallbacks(picture)
+            if (tab.progress == 100) main.postDelayed(picture, 600)
         }
         saveSoon()
+    }
+
+    /** Keep the tab's preview up to date while it's the one on screen. */
+    private val picture = Runnable {
+        val tab = active ?: return@Runnable
+        if (cover.visibility == View.VISIBLE || editing || !hasWindowFocus()) return@Runnable
+        snapshot { b -> if (b != null && tab === active) tab.thumb = b }
+    }
+
+    /** Reload without reusing scripts and pictures already in memory: those skip the ad blocker. */
+    fun reloadFresh(tab: Tab) {
+        val w = tab.web ?: return
+        w.clearCache(false)
+        w.reload()
     }
 
     fun progress(tab: Tab) {
@@ -429,7 +445,7 @@ class MainActivity : Activity() {
         tabCount.background = ui.round(Color.TRANSPARENT, 6, tint)
         address.text = if (tab.isHome) "Search or enter address" else tab.host.ifEmpty { tab.url }
         address.setTextColor(if (tab.isHome) colors.muted else colors.text)
-        val secure = tab.url.startsWith("https:") && tab.error == null
+        val secure = tab.url.startsWith("https:") && tab.error == null && !web.isUnverified(tab.host)
         val (icon, color) = when {
             tab.isHome -> Pair(if (tab.private) R.drawable.i_mask else R.drawable.i_search, if (tab.private) colors.private else colors.muted)
             secure -> Pair(R.drawable.i_lock, colors.muted)
@@ -552,7 +568,7 @@ class MainActivity : Activity() {
         stopEditing()
         val tab = active
         snapshot { bitmap ->
-            tab?.thumb = bitmap
+            if (bitmap != null) tab?.thumb = bitmap
             openOverlay(screens.tabs(tab?.private == true))
         }
     }
