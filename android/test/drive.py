@@ -18,7 +18,7 @@ import xml.etree.ElementTree as ET
 
 PKG = "io.github.jumpy224.jumpbox.test"
 SITE = "http://10.0.2.2:8099"
-reports, requests, failed = [], [], []
+reports, requests, failed, agents = [], [], [], []
 
 PAGE = """<!doctype html><meta name=viewport content="width=device-width"><title>%s</title>
 <style>%s</style><h1>%s</h1><p><a id=a href="/second">Second page</a></p>
@@ -41,6 +41,22 @@ class Site(http.server.BaseHTTPRequestHandler):
         elif url.path == "/file.bin":
             body, kind = b"x" * 5000, "application/octet-stream"
             extra = [("Content-Disposition", 'attachment; filename="test file.bin"')]
+        elif url.path in ("/sticky", "/fresh"):
+            # Like many sites: a different page for phones, chosen by the browser's name.
+            # /sticky also says "nothing changed" whenever asked, whoever is asking.
+            mobile = "Mobile" in self.headers.get("User-Agent", "")
+            agents.append((url.path, mobile, self.headers.get("Sec-CH-UA-Mobile")))
+            if url.path == "/sticky":
+                extra = [("ETag", '"same"'), ("Cache-Control", "max-age=600")]
+                if self.headers.get("If-None-Match"):
+                    self.send_response(304)
+                    self.end_headers()
+                    return
+            kind_ = "phone" if mobile else "computer"
+            body = (("<meta name=viewport content='width=device-width'>" if mobile else "")
+                    + f"<title>{kind_}</title><h1>{kind_} version</h1><div style='width:{300 if mobile else 1100}px'>x</div><script>setTimeout(()=>"
+                    + "fetch('/report?'+new URLSearchParams({page:location.pathname,kind:document.title,"
+                    + "width:innerWidth,scale:visualViewport.scale})),1500)</script>").encode()
         elif url.path == "/auth" and not self.headers.get("Authorization"):
             self.send_response(401)
             self.send_header("WWW-Authenticate", 'Basic realm="x"')
@@ -188,6 +204,23 @@ def private():
     back()
 
 
+def desktop_site(path):
+    """Turning "Desktop site" on and off again must end up where it started."""
+    def switch():
+        tap("Menu")
+        tap("Desktop site", wait=5)
+        return last(path)
+    go(SITE + path, 5)
+    first = last(path)
+    on, off = switch(), None
+    off = switch()
+    print("  ", path, "first", first, "on", on, "off", off, agents[-6:])
+    shot("desktop-off" + path.strip("/"))
+    check(f"desktop site turns on ({path})", on.get("kind") == "computer")
+    check(f"desktop site turns off ({path})", off.get("kind") == "phone")
+    check(f"and the page is phone-sized again ({path})", off.get("width") == first.get("width") and off.get("scale") == first.get("scale"))
+
+
 def bottom_bar(style):
     """The menu's last line must be clear of the navigation bar."""
     if style:
@@ -250,6 +283,8 @@ def main():
 
     flash("opening a page in a new tab", lambda: go("10.0.2.2:8099/slow", 1), 12)
     flash("opening a new tab", lambda: (tap("Menu", wait=.7), tap("New tab", wait=1)), 12)
+    desktop_site("/fresh")
+    desktop_site("/sticky")
     go(SITE + "/bare")
     shot("bare")
 
