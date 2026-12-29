@@ -1,5 +1,6 @@
 package io.github.jumpy224.jumpbox
 
+import android.app.Activity
 import android.app.Dialog
 import android.content.Context
 import android.content.res.ColorStateList
@@ -133,14 +134,16 @@ class Ui(val c: Context, val p: Palette) {
     fun sheet(build: (Dialog, LinearLayout) -> Unit): Dialog {
         val d = Dialog(c)
         d.requestWindowFeature(Window.FEATURE_NO_TITLE)
-        val body = column().apply { setPadding(0, dp(8), 0, dp(8)) }
+        // Room for the navigation bar, measured from the main window: a dialog isn't reliably told
+        // about it. Before Android 11 the sheet sits above the bar anyway.
+        val bar = if (Build.VERSION.SDK_INT >= 30) (c as Activity).window.decorView.rootWindowInsets?.let { bars(it).bottom } ?: 0 else 0
+        val body = column().apply { setPadding(0, dp(8), 0, dp(8) + bar) }
         val back = GradientDrawable().apply {
             setColor(p.surface)
             val r = dp(20).toFloat()
             cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
         }
         val scroll = ScrollView(c).apply { addView(body); background = back; clipToOutline = true }
-        scroll.setOnApplyWindowInsetsListener { v, i -> v.setPadding(0, 0, 0, bars(i).bottom); i }
         build(d, body)
         d.setContentView(scroll, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         d.window?.apply {

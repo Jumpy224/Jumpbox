@@ -188,6 +188,23 @@ def private():
     back()
 
 
+def bottom_bar(style):
+    """The menu's last line must be clear of the navigation bar."""
+    if style:
+        sh(f"cmd overlay enable-exclusive --category com.android.internal.systemui.navbar.{style}")
+        time.sleep(4)
+    height = int(re.findall(r"x(\d+)", sh("wm size"))[-1])
+    density = int(re.findall(r"(\d+)", sh("wm density"))[-1])
+    bar = (24 if style == "gestural" else 48) * density // 160
+    tap("Menu")
+    shot(f"menu-{style or 'default'}")
+    ends = [b[3] for t, _, b in nodes() if t == "Settings"]
+    check(f"the menu clears the navigation bar ({style or 'default'})", ends and ends[0] <= height - bar, f"{ends} of {height}, bar {bar}")
+    tap("Settings")
+    check("and Settings opens from it", visible("Search engine"))
+    back()
+
+
 def main():
     threading.Thread(target=http.server.ThreadingHTTPServer(("0.0.0.0", 8099), Site).serve_forever, daemon=True).start()
     secure = http.server.ThreadingHTTPServer(("0.0.0.0", 8443), Secure)
@@ -346,6 +363,12 @@ def main():
     check("tabs survive a theme change", visible("external title"))
     back()
     sh(f"am start -W -n {PKG}/io.github.jumpy224.jumpbox.MainActivity")
+
+    if old:
+        bottom_bar("")
+    else:
+        bottom_bar("threebutton")
+        bottom_bar("gestural")
 
     before = len(requests)
     sh("input keyevent HOME")
