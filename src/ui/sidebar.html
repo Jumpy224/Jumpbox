@@ -48,6 +48,19 @@
   .ghead { font-weight: 600; }
   .gdot { width: 10px; height: 10px; border-radius: 50%; background: var(--gc); flex: none; margin: 0 3px; }
   .row.ing { margin-left: 14px; }
+  /* recon */
+  .f { display: flex; gap: 9px; padding: 7px 8px; line-height: 1.4; }
+  .f b { font-weight: 600; }
+  .f small, .kv { font-size: 11.5px; color: var(--muted); overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; }
+  .f small { display: block; }
+  .lv { flex: none; width: 54px; height: 18px; line-height: 18px; margin-top: 1px; border-radius: 5px; font-size: 10.5px; font-weight: 600; text-align: center; background: var(--hover); color: var(--muted); }
+  .lv.high { background: var(--bad); color: #fff; }
+  .lv.medium { background: #f0883e; color: #1c1206; }
+  .lv.low { background: #e3c341; color: #1c1206; }
+  .lv.good { background: var(--accent-soft); color: var(--accent); }
+  .kv { padding: 3px 8px; line-height: 1.45; }
+  .kv b { color: var(--text); font-weight: 500; }
+  details > summary { cursor: pointer; padding: 9px 8px 5px; font-size: 12px; font-weight: 600; }
   /* shield */
   .card { background: var(--bg2); border-radius: 12px; padding: 12px; margin: 4px 4px 10px; }
   .big { font-size: 30px; font-weight: 650; letter-spacing: -.02em; }
@@ -73,6 +86,7 @@
     <button class="icon-btn" data-panel="downloads" title="Downloads (Ctrl+J)"></button>
     <button class="icon-btn" data-panel="shield" title="Ad blocker"></button>
     <button class="icon-btn" data-panel="notes" title="Notes"></button>
+    <button class="icon-btn" data-panel="recon" title="Recon" hidden></button>
     <div class="grow"></div>
     <button class="icon-btn" id="settings" title="Settings (Ctrl+,)"></button>
     <button class="icon-btn" id="close" title="Close sidebar"></button>
@@ -82,8 +96,8 @@
 
 <script>
 (() => {
-  const ICONS = { tabs: 'tabs', bookmarks: 'bookmark', history: 'history', downloads: 'download', shield: 'shield', notes: 'notes' };
-  const TITLES = { tabs: 'Tabs', bookmarks: 'Bookmarks', history: 'History', downloads: 'Downloads', shield: 'Ad blocker', notes: 'Notes' };
+  const ICONS = { tabs: 'tabs', bookmarks: 'bookmark', history: 'history', downloads: 'download', shield: 'shield', notes: 'notes', recon: 'scan' };
+  const TITLES = { tabs: 'Tabs', bookmarks: 'Bookmarks', history: 'History', downloads: 'Downloads', shield: 'Ad blocker', notes: 'Notes', recon: 'Recon' };
   $$('#rail [data-panel]').forEach(b => {
     b.innerHTML = icon(ICONS[b.dataset.panel]);
     b.onclick = () => {
@@ -295,6 +309,37 @@
     $('#cfg').onclick = () => send({ cmd: 'settings' });
   };
 
+  const openSections = new Set(['Findings']);
+  R.recon = (first) => {
+    if (first) {
+      shell('Recon', '', `<button class="btn" id="rcopy">${icon('copy')} Copy report</button><button class="btn" id="ragain">${icon('reload')} Read again</button>`);
+      $('#rcopy').onclick = e => { send({ cmd: 'recon_copy' }); const b = e.currentTarget; b.innerHTML = icon('check') + ' Copied'; setTimeout(() => { b.innerHTML = icon('copy') + ' Copy report'; }, 1500); };
+      $('#ragain').onclick = () => send({ cmd: 'recon_refresh' });
+    }
+    const d = S.recon || {}, c = $('#content');
+    $('#rcopy').disabled = !d.url;
+    if (!d.url) { c.innerHTML = `<div class="empty">${d.waiting ? '<span class="spinner"></span>' : d.failed ? 'The site gave no response to read. It may not have loaded.' : 'Open a website to see its headers, cookies, certificate, scripts and forms.'}</div>`; return; }
+    const p = d.page, kv = (k, v) => `<div class="kv"><b>${esc(k)}</b> ${esc(v)}</div>`, lines = a => a.map(x => `<div class="kv">${esc(x)}</div>`).join('');
+    const issues = d.findings.filter(f => f.level !== 'good'), good = d.findings.filter(f => f.level === 'good');
+    const show = a => a.map(f => `<div class="f"><span class="lv ${f.level}">${f.level[0].toUpperCase() + f.level.slice(1)}</span><div><b>${esc(f.title)}</b><small>${esc(f.detail)}</small></div></div>`).join('');
+    const sec = (name, n, html) => n ? `<details data-s="${name}" ${openSections.has(name) ? 'open' : ''}><summary>${name} (${n})</summary>${html}</details>` : '';
+    const libs = p.libraries.concat(p.generator ? [p.generator] : []);
+    const top = c.scrollTop;
+    c.innerHTML = `<div class="kv"><b>${esc(d.host)}</b> · status ${d.status || 'unknown'}${d.proxied ? ' · through the proxy' : ''}</div>
+      <div class="kv">Leads to check, not confirmed vulnerabilities. Nothing extra is sent to the site.</div>`
+      + sec('Findings', issues.length, show(issues)) + sec('Passed', good.length, show(good))
+      + sec('Headers', d.headers.length, d.headers.map(h => kv(h[0] + ':', h[1])).join(''))
+      + sec('Cookies', d.cookies.length, d.cookies.map(k => kv(k.name, `${k.domain} · ${[k.secure && 'Secure', k.http_only && 'HttpOnly', 'SameSite=' + k.same_site, k.persistent ? 'persistent' : 'session only'].filter(Boolean).join(' · ')}`)).join(''))
+      + sec('Certificate', d.cert ? 1 : 0, d.cert ? (d.proxied ? '<div class="kv">This is the proxy\'s certificate, not the site\'s.</div>' : '') + kv('Subject', d.cert.subject) + kv('Issuer', d.cert.issuer) + kv('Valid', `${d.cert.from} to ${d.cert.until} (${d.cert.days_left} days left)`) + kv('Names', d.cert.names.join(', ')) : '')
+      + sec('Forms', p.forms.length, p.forms.map(f => kv(f.method, f.action) + `<div class="kv" style="padding-left:20px">${esc(f.fields.map(x => `${x.name || '(no name)'}: ${x.kind}`).join(', '))}</div>`).join(''))
+      + sec('Scripts', p.scripts.length + p.inline_scripts, lines(p.scripts.map(s => s.src + (s.integrity ? ' (integrity)' : ''))) + kv('Inline scripts', p.inline_scripts) + kv('Inline event handlers', p.inline_handlers))
+      + sec('Frames', p.frames.length, lines(p.frames)) + sec('Other hosts', p.hosts.length, lines(p.hosts))
+      + sec('Libraries', libs.length, lines(libs)) + sec('Local storage keys', p.storage_keys.length, lines(p.storage_keys))
+      + sec('HTML comments', p.comments.length, lines(p.comments));
+    $$('details', c).forEach(el => el.addEventListener('toggle', () => { el.open ? openSections.add(el.dataset.s) : openSections.delete(el.dataset.s); }));
+    c.scrollTop = top;
+  };
+
   R.notes = (first) => {
     if (first) {
       main.innerHTML = `<header><h2>Notes</h2><span class="muted" id="saved" style="font-size:11.5px"></span></header><textarea id="notes" placeholder="Scratchpad — saved automatically."></textarea>`;
@@ -352,6 +397,7 @@
       c.title = s.collapsed ? 'Expand sidebar' : 'Collapse sidebar';
       const first = s.panel !== panel || (wasCollapsed && !s.collapsed);
       panel = s.panel;
+      $('#rail [data-panel=recon]').hidden = !s.tools;
       $$('#rail [data-panel]').forEach(b => b.classList.toggle('on', !s.collapsed && b.dataset.panel === panel));
       if (s.collapsed) return;
       // Don't clobber a half-typed search box or an open edit form.

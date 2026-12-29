@@ -22,6 +22,7 @@ mod instance;
 mod isolate;
 mod pages;
 mod palette;
+mod recon;
 mod shield;
 mod storage;
 mod update;
@@ -62,6 +63,8 @@ pub enum UserEvent {
     ChromeIpc(String),
     SidebarIpc(String),
     PaletteIpc(String),
+    #[cfg(target_os = "linux")]
+    Recon { tab: u64, data: Box<recon::Data> },
     Update(update::Event),
     #[cfg(target_os = "linux")]
     FindResult { tab: u64, count: u32 },
@@ -169,6 +172,7 @@ struct App {
     last_chrome_push: Instant,
     last_chrome_state: String,
     last_sidebar_state: String,
+    recon: recon::Recon,
     update: update::State,
     /// This program's path, taken at startup (it changes meaning once we've been replaced).
     program: Option<PathBuf>,
@@ -971,7 +975,8 @@ impl App {
         self.chrome_dirty = true;
     }
 
-    fn move_tab(&mut self, id: u64, to: usize) {
+    /// `group`: the group of whatever it was dropped on (None = outside any group).
+    fn move_tab(&mut self, id: u64, to: usize, group: Option<u64>) {
         let Some(from) = self.tab_idx(id) else { return };
         let active_id = self.tabs[self.active].id;
         let tab = self.tabs.remove(from);
@@ -979,7 +984,9 @@ impl App {
         let to = if tab.pinned { to.min(pinned) } else { to.max(pinned) }.min(self.tabs.len());
         self.tabs.insert(to, tab);
         self.active = self.tab_idx(active_id).unwrap_or(0);
-        self.regroup_after_move(to);
+        if !self.tabs[to].pinned {
+            self.tabs[to].group = group;
+        }
         self.normalise();
         self.session_dirty = true;
         self.chrome_dirty = true;
@@ -1257,8 +1264,13 @@ impl App {
     }
 
     fn sidebar_state(&mut self) -> Value {
-        let panel = self.settings().sidebar_panel.clone();
+        let tools = isolate::SUPPORTED && self.settings().testing_tools;
+        let mut panel = self.settings().sidebar_panel.clone();
+        if panel == "recon" && !tools {
+            panel = "tabs".into();
+        }
         let mut v = json!({
+            "tools": tools,
             "panel": panel,
             "theme": self.effective_theme(),
             "accent": self.settings().accent,
@@ -1305,6 +1317,7 @@ impl App {
                     self.notes_sent = true;
                 }
             }
+            "recon" => v["recon"] = self.recon_json(),
             "tabs" => {
                 v["tabs"] = json!(self.tabs_json());
                 v["groups"] = json!(self.groups_json());
@@ -1317,6 +1330,7 @@ impl App {
     /// Send state to the toolbar / sidebar. Identical states are skipped, and updates
     /// that only bump the blocked counter are rate-limited.
     fn push_ui(&mut self) {
+        self.recon_refresh(false);
         let counter_due = self.counter_dirty && self.last_chrome_push.elapsed() >= COUNTER_INTERVAL;
         if self.chrome_dirty || counter_due {
             self.chrome_dirty = false;
@@ -1737,7 +1751,7 @@ impl App {
                 "level_standard" => self.set_level("standard"),
                 "level_strict" => self.set_level("strict"),
                 "find" => self.open_find(),
-                "tabs" | "shield" => self.open_sidebar(action, false),
+                "tabs" | "shield" | "recon" => self.open_sidebar(action, false),
                 "back" => return self.shortcut("A-ArrowLeft"),
                 "forward" => return self.shortcut("A-ArrowRight"),
                 "reload" => return self.shortcut("F5"),
@@ -2156,7 +2170,7 @@ impl App {
                 }
             }
             "close_tab" => self.close_tab_id(u64_of(&m, "id")),
-            "move_tab" => self.move_tab(u64_of(&m, "id"), u64_of(&m, "to") as usize),
+            "move_tab" => self.move_tab(u64_of(&m, "id"), u64_of(&m, "to") as usize, m.get("group").and_then(Value::as_u64)),
             "mute_tab" => self.toggle_mute(u64_of(&m, "id")),
             "tab_menu" => self.tab_menu(u64_of(&m, "id"), f64_of(&m, "x"), f64_of(&m, "y")),
             "update" => return self.update_action(),
@@ -2203,6 +2217,11 @@ impl App {
             "panel" => {
                 let p = str_of(&m, "panel").to_string();
                 self.open_sidebar(&p, false);
+            }
+            "recon_refresh" => self.recon_refresh(true),
+            "recon_copy" => {
+                self.recon_copy();
+                return false;
             }
             "collapse" => self.set_sidebar_collapsed(bool_of(&m, "on")),
             "resize" => {
@@ -2585,6 +2604,10 @@ impl App {
         if i == self.active {
             self.update_window_title();
             self.sidebar_dirty = true;
+            if !started {
+                // Also after a reload, where the address stays the same.
+                self.recon_refresh(true);
+            }
         }
         self.chrome_dirty = true;
         self.session_dirty = true;
@@ -2751,6 +2774,8 @@ impl App {
         match ev {
             UserEvent::ChromeIpc(b) => return self.on_chrome_ipc(&b),
             UserEvent::SidebarIpc(b) => return self.on_sidebar_ipc(&b),
+            #[cfg(target_os = "linux")]
+            UserEvent::Recon { tab, data } => self.on_recon(tab, *data),
             UserEvent::Update(ev) => self.on_update(ev),
             UserEvent::PaletteIpc(b) => return self.on_palette_ipc(&b),
             #[cfg(target_os = "linux")]
@@ -2995,6 +3020,7 @@ fn main() {
         last_chrome_push: Instant::now(),
         last_chrome_state: String::new(),
         last_sidebar_state: String::new(),
+        recon: Default::default(),
         update: Default::default(),
         program: program.clone(),
         restart: false,

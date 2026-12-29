@@ -129,6 +129,7 @@ impl App {
             if web && !t.private {
                 add(format!("tab:isolate:{id}"), "Open this page in a new isolated session", "");
             }
+            add("main:recon".into(), "Recon panel", "");
             let addr = s.proxy_url.trim_start_matches("http://");
             add("main:proxy".into(), &format!("{} proxy ({addr})", onoff(s.proxy_active())), "");
         }

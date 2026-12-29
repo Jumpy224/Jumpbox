@@ -315,3 +315,74 @@ pub fn watch_https_failures(
         !err.matches(webkit2gtk::NetworkError::Cancelled) && check(uri)
     });
 }
+
+// ---------------------------------------------------------------- recon panel
+
+/// Gather what the engine already knows about the page: response headers, certificate,
+/// cookies and markup. Sends nothing to the site.
+pub fn recon(wv: &WebView, tab: u64, proxied: bool, proxy: EventLoopProxy<UserEvent>) {
+    use crate::recon::{Cert, Cookie, Data};
+    use gio::prelude::*;
+    use javascriptcore::ValueExt;
+    use webkit2gtk::{gio, glib, CookieManagerExt, WebResourceExt};
+
+    let view = wv.webview();
+    let url = view.uri().map(|u| u.to_string()).unwrap_or_default();
+    let mut data = Data { url: url.clone(), proxied, ..Default::default() };
+    if let Some(r) = view.main_resource().and_then(|r| r.response()) {
+        data.status = r.status_code();
+        if let Some(h) = r.http_headers() {
+            h.foreach(|n, v| {
+                if data.headers.len() < 100 {
+                    data.headers.push((n.chars().take(100).collect(), v.chars().take(4000).collect()));
+                }
+            });
+        }
+    }
+    data.cert = view.tls_info().map(|(c, _)| {
+        let day = |d: &Option<glib::DateTime>| {
+            d.as_ref().and_then(|d| d.format("%Y-%m-%d").ok()).map(|s| s.to_string()).unwrap_or_default()
+        };
+        let until = c.not_valid_after();
+        Cert {
+            subject: c.subject_name().map(|s| s.to_string()).unwrap_or_default(),
+            issuer: c.issuer_name().map(|s| s.to_string()).unwrap_or_default(),
+            names: c.dns_names().iter().take(50).map(|b| String::from_utf8_lossy(b).trim_end_matches('\0').to_string()).collect(),
+            from: day(&c.not_valid_before()),
+            days_left: until.as_ref().map_or(0, |u| (u.to_unix() - crate::storage::now_secs() as i64).div_euclid(86_400)),
+            until: day(&until),
+        }
+    });
+
+    // Then the cookies, then the page itself.
+    let page_view = view.clone();
+    let finish = move |mut data: Data| {
+        page_view.evaluate_javascript(crate::recon::SCRIPT, None, None, None::<&gio::Cancellable>, move |res| {
+            let json = res.ok().and_then(|v| v.to_json(0)).map(|s| s.to_string()).unwrap_or_default();
+            data.page = serde_json::from_str(&json).unwrap_or_default();
+            let _ = proxy.send_event(UserEvent::Recon { tab, data: Box::new(data) });
+        });
+    };
+    let Some(jar) = view.website_data_manager().and_then(|m| m.cookie_manager()) else {
+        finish(data);
+        return;
+    };
+    jar.cookies(&url, None::<&gio::Cancellable>, move |res| {
+        for mut c in res.unwrap_or_default().into_iter().take(100) {
+            data.cookies.push(Cookie {
+                name: c.name().map(|s| s.to_string()).unwrap_or_default(),
+                domain: c.domain().map(|s| s.to_string()).unwrap_or_default(),
+                secure: c.is_secure(),
+                http_only: c.is_http_only(),
+                same_site: match c.same_site_policy() {
+                    soup::SameSitePolicy::Strict => "Strict",
+                    soup::SameSitePolicy::Lax => "Lax",
+                    _ => "None",
+                }
+                .into(),
+                persistent: c.expires().is_some(),
+            });
+        }
+        finish(data);
+    });
+}

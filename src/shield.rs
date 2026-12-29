@@ -430,7 +430,7 @@ where
 }
 
 /// "2026-11-20 21:04 UTC" — std has no local-timezone support, so be explicit.
-fn format_local_time() -> String {
+pub fn format_local_time() -> String {
     let secs = crate::storage::now_secs() as i64;
     let days = secs.div_euclid(86_400);
     let rem = secs.rem_euclid(86_400);

@@ -1178,18 +1178,21 @@ dependencies = [
 
 [[package]]
 name = "jumpbox"
-version = "0.5.0"
+version = "0.6.0"
 dependencies = [
  "adblock",
  "base64 0.22.1",
  "dirs",
  "embed-resource",
+ "gio",
  "gtk",
+ "javascriptcore-rs",
  "minisign-verify",
  "muda",
  "serde",
  "serde_json",
  "sha2",
+ "soup3",
  "tao",
  "ureq",
  "url",

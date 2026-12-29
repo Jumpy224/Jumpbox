@@ -29,7 +29,7 @@ Windows 10/11 already include the WebView2 runtime.
 **Tab groups and names**
 - Right-click a tab → Add to group / Rename tab. Groups are coloured and can be named.
 - Click a group's chip to collapse it; right-click it to rename, recolour, sleep, ungroup or close.
-- Drag a tab into a group (or onto its chip) to add it, or out to remove it.
+- Drag a tab onto a group's label or any of its tabs to add it. Drop it anywhere else to take it out.
 - Links opened from a grouped tab join its group. Names and groups survive restarts.
 
 **Command palette** (Ctrl+K or Ctrl+Shift+P)
@@ -45,6 +45,9 @@ Windows 10/11 already include the WebView2 runtime.
 **Testing tools** (Linux)
 - Isolated sessions: tabs with their own cookies and storage. Links stay in the session, logins
   survive a restart, and the data is deleted when the session's last tab closes.
+- Recon panel (sidebar): security headers, cookie flags, certificate, forms, scripts, other
+  hosts, libraries and HTML comments of the current page, with a report to copy as Markdown.
+  Passive: it only reads what was already loaded, and never records cookie values.
 - Proxy switch for Burp, ZAP or mitmproxy: isolated tabs only by default. If the proxy isn't
   running, those tabs fail rather than connect directly. Certificates are only accepted from a
   proxy on this computer. Ad blocking is off in proxied tabs.
@@ -201,6 +204,7 @@ src/
   find.rs      find in page (Linux)
   isolate.rs   security levels, isolated sessions, proxy switch (+ tests)
   update.rs    signed updates from GitHub releases (+ tests)
+  recon.rs     recon panel: analysis and report (+ tests)
   storage.rs   settings / session / bookmarks / history / downloads persistence
   pages.rs     jumpbox:// internal pages and URL helpers
   ui/          chrome.html (tabs + toolbar), sidebar.html, newtab.html, settings.html,

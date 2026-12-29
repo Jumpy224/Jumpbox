@@ -47,6 +47,7 @@
   .grp:hover { filter: brightness(1.15); }
   .grp .n { opacity: .7; margin-left: 5px; }
   .grp.drop { outline: 2px solid var(--gc); }
+  .grp.drop-before { box-shadow: -3px 0 0 var(--accent); }
   .grp .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--gc); }
   .tab.ingroup { box-shadow: inset 0 2px 0 var(--gc); }
   .tab.hide { display: none; }
@@ -455,15 +456,19 @@
       return r.width && e.clientX >= r.left && e.clientX < r.right + 3;
     });
     const last = others.filter(el => el.offsetWidth).pop();
+    // A tab joins the group of whatever it's dropped on, and leaves its own anywhere else.
+    const first = id => others.findIndex(el => S.tabs.find(t => t.id === +el.dataset.id)?.group === id);
     if (at?.classList.contains('grp')) {
-      drop = { group: +at.dataset.group };
-      at.classList.add('drop');
+      const id = +at.dataset.group, i = first(id);
+      if (e.clientX < at.getBoundingClientRect().left + 8 && i >= 0) { drop = { to: i, group: null }; at.classList.add('drop-before'); }
+      else { drop = { join: id }; at.classList.add('drop'); }
     } else if (at && +at.dataset.id !== dragId) {
       const r = at.getBoundingClientRect(), after = e.clientX > r.left + r.width / 2;
-      drop = { to: others.indexOf(at) + (after ? 1 : 0) };
+      drop = { to: others.indexOf(at) + (after ? 1 : 0), group: S.tabs.find(t => t.id === +at.dataset.id)?.group ?? null };
+      if (drop.group) chipEls.get(drop.group)?.classList.add('drop');
       at.classList.add(after ? 'drop-after' : 'drop-before');
     } else if (!at && last && e.clientX > last.getBoundingClientRect().right) {
-      drop = { to: others.length };
+      drop = { to: others.length, group: null };
       last.classList.add('drop-after');
     }
   });
@@ -474,7 +479,7 @@
     dragId = null;
     clearMarks();
     tabEls.get(id)?.el.classList.remove('dragging');
-    if (commit && drop) send(drop.group !== undefined ? { cmd: 'group_tab', id, group: drop.group } : { cmd: 'move_tab', id, to: drop.to });
+    if (commit && drop) send(drop.join ? { cmd: 'group_tab', id, group: drop.join } : { cmd: 'move_tab', id, to: drop.to, group: drop.group });
     drop = null;
     if (S) renderTabs();
   };

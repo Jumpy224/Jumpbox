@@ -47,17 +47,6 @@ fn ordered(tabs: &[(bool, Option<u64>)]) -> Vec<usize> {
     out
 }
 
-/// Which group a tab dropped between `prev` and `next` ends up in.
-fn group_after_move(own: Option<u64>, prev: Option<u64>, next: Option<u64>) -> Option<u64> {
-    if prev.is_some() && prev == next {
-        prev // dropped inside a group
-    } else if own.is_some() && (own == prev || own == next) {
-        own // still touching its own group
-    } else {
-        None
-    }
-}
-
 fn clean(name: &str) -> String {
     name.trim().chars().filter(|c| !c.is_control()).take(80).collect()
 }
@@ -114,15 +103,6 @@ impl App {
         self.session_dirty = true;
         self.chrome_dirty = true;
         self.sidebar_dirty = true;
-    }
-
-    /// After dragging the tab now at `i`: join or leave a group depending on its neighbours.
-    pub fn regroup_after_move(&mut self, i: usize) {
-        if self.tabs[i].pinned {
-            return;
-        }
-        let at = |j: Option<usize>| j.and_then(|j| self.tabs.get(j)).and_then(|t| t.group);
-        self.tabs[i].group = group_after_move(self.tabs[i].group, at(i.checked_sub(1)), at(Some(i + 1)));
     }
 
     pub fn new_group(&mut self, tab: u64, name: &str) {
@@ -274,15 +254,5 @@ mod tests {
         assert_eq!(ordered(&[(false, a), (false, None), (false, a), (true, None), (false, b)]), [3, 0, 2, 1, 4]);
         assert_eq!(ordered(&[(false, None), (false, a), (false, a)]), [0, 1, 2]);
         assert_eq!(ordered(&[]), Vec::<usize>::new());
-    }
-
-    #[test]
-    fn dragging_joins_and_leaves_groups() {
-        let (a, b) = (Some(1), Some(2));
-        assert_eq!(group_after_move(None, a, a), a); // into the middle of a group
-        assert_eq!(group_after_move(a, None, a), a); // to its own group's edge
-        assert_eq!(group_after_move(a, None, None), None); // out of the group
-        assert_eq!(group_after_move(None, a, b), None); // between two groups
-        assert_eq!(group_after_move(b, a, a), a);
     }
 }
