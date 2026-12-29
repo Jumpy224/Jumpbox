@@ -30,14 +30,21 @@ jobs:
         working-directory: android
         run: |
           export JAVA_HOME=$JAVA_HOME_17_X64
-          ./gradlew --no-daemon --console=plain assemblePreview lintPreview
+          ./gradlew --no-daemon --console=plain assemblePreview assembleRelease lintPreview
           cp app/build/outputs/apk/preview/app-preview.apk ../jumpbox-android-test.apk
-          ls -l ../jumpbox-android-test.apk
+          cp app/build/outputs/apk/release/app-release-unsigned.apk ../jumpbox-android-unsigned.apk
+          ls -l ../*.apk
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: jumpbox-android-test
           path: jumpbox-android-test.apk
           if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: unsigned
+          path: jumpbox-android-unsigned.apk
+          if-no-files-found: error
+          retention-days: 7
 
   test:
     needs: build
@@ -68,3 +75,33 @@ jobs:
           timeout 300 adb wait-for-device shell 'while [ -z "$(getprop sys.boot_completed)" ]; do sleep 1; done' || { tail -40 /tmp/emulator.log; exit 1; }
       - name: Use the app
         run: sleep 15 && python3 -u android/test/drive.py jumpbox-android-test.apk
+
+  # On its own, so nothing that's downloaded for the build ever runs next to the key.
+  sign:
+    needs: test
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: unsigned
+      - name: Try signing with a throwaway key
+        run: |
+          android/new-key.sh "$RUNNER_TEMP/key" > /dev/null
+          ANDROID_SIGNING_KEY=$(cat "$RUNNER_TEMP/key/github-secret.txt") android/sign.sh jumpbox-android-unsigned.apk "$RUNNER_TEMP/try.apk"
+      - name: Sign
+        id: sign
+        env:
+          ANDROID_SIGNING_KEY: ${{ secrets.ANDROID_SIGNING_KEY }}
+        run: |
+          if [ -z "$ANDROID_SIGNING_KEY" ]; then
+            echo "::notice::The ANDROID_SIGNING_KEY secret isn't set, so there's no installable release build."; exit 0
+          fi
+          android/sign.sh jumpbox-android-unsigned.apk jumpbox-android.apk
+          echo "signed=yes" >> "$GITHUB_OUTPUT"
+      - if: steps.sign.outputs.signed == 'yes'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: jumpbox-android
+          path: jumpbox-android.apk
+          if-no-files-found: error
