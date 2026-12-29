@@ -73,7 +73,7 @@ class MainActivity : Activity() {
     private lateinit var suggestions: LinearLayout
     private lateinit var suggestionBox: ScrollView
     /** Tab grid, history and so on: covers the page. */
-    private lateinit var overlay: FrameLayout
+    private lateinit var cover: FrameLayout
     private var editing = false
 
     private var fullscreen: Pair<View, WebChromeClient.CustomViewCallback>? = null
@@ -247,7 +247,7 @@ class MainActivity : Activity() {
             addView(findBar)
             addView(bar)
         }
-        overlay = FrameLayout(this).apply {
+        cover = FrameLayout(this).apply {
             setBackgroundColor(colors.bg)
             visibility = View.GONE
             isClickable = true
@@ -255,11 +255,11 @@ class MainActivity : Activity() {
         root = FrameLayout(this).apply {
             setBackgroundColor(colors.bg)
             addView(column, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-            addView(overlay, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            addView(cover, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             setOnApplyWindowInsetsListener { _, i ->
                 val b = ui.bars(i, keyboard = true)
                 column.setPadding(b.left, b.top, b.right, b.bottom)
-                overlay.setPadding(b.left, b.top, b.right, b.bottom)
+                cover.setPadding(b.left, b.top, b.right, b.bottom)
                 if (Build.VERSION.SDK_INT >= 30) WindowInsets.CONSUMED else @Suppress("DEPRECATION") i.consumeSystemWindowInsets()
             }
         }
@@ -532,15 +532,15 @@ class MainActivity : Activity() {
     fun openOverlay(view: View) {
         stopEditing()
         closeFind()
-        overlay.replace(view)
-        overlay.visibility = View.VISIBLE
+        cover.replace(view)
+        cover.visibility = View.VISIBLE
         // Screen readers shouldn't wander into the page underneath.
         column.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
     }
 
     fun closeOverlay() {
-        overlay.visibility = View.GONE
-        overlay.removeAllViews()
+        cover.visibility = View.GONE
+        cover.removeAllViews()
         column.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
         // The page may have changed underneath, or bookmarks on the start page.
         content.removeAllViews()
@@ -578,7 +578,7 @@ class MainActivity : Activity() {
             fullscreen != null -> leaveFullscreen()
             editing -> stopEditing()
             findBar.visibility == View.VISIBLE -> closeFind()
-            overlay.visibility == View.VISIBLE -> closeOverlay()
+            cover.visibility == View.VISIBLE -> closeOverlay()
             tab == null -> moveTaskToBack(true)
             tab.error != null && tab.web?.canGoBack() == true -> { tab.error = null; tab.web?.goBack(); layoutContent() }
             tab.error == null && tab.web?.canGoBack() == true -> tab.web?.goBack()
