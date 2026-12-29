@@ -30,6 +30,8 @@ jobs:
           fi
           grep -q '^RW' assets/update.pub || { echo "assets/update.pub has no key"; exit 1; }
           [ -n "$SIGNING_KEY" ] || { echo "The JUMPBOX_SIGNING_KEY secret is missing"; exit 1; }
+          sudo apt-get update -qq && sudo apt-get install -y -qq minisign > /dev/null
+          echo test > signing-test && tools/sign.sh signing-test test
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
   build:
@@ -55,11 +57,7 @@ jobs:
         run: |
           sudo apt-get update && sudo apt-get install -y minisign
           python3 tools/make_manifest.py "$VERSION" dist
-          key=$(mktemp); trap 'rm -f "$key"' EXIT
-          printf '%s\n' "$SIGNING_KEY" > "$key"
-          minisign -S -s "$key" -m dist/update.json -t "Jumpbox $VERSION"
-          # Fails here, not on people's machines, if the key isn't the one built into Jumpbox.
-          minisign -V -p assets/update.pub -m dist/update.json
+          tools/sign.sh dist/update.json "Jumpbox $VERSION"
           cat dist/update.json
       - name: Publish
         env:
