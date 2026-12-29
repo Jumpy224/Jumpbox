@@ -123,6 +123,9 @@ struct App {
     ctx: WebContext,
     #[cfg(target_os = "linux")]
     fixed: gtk::Layout,
+    /// Colour of the window behind the pages.
+    #[cfg(target_os = "linux")]
+    backdrop: gtk::CssProvider,
     #[cfg(target_os = "linux")]
     net: Rc<RefCell<netfilter::NetFilter>>,
     #[cfg(target_os = "linux")]
@@ -385,6 +388,27 @@ impl App {
         }
     }
 
+    /// Colour everything that can show before a page has drawn, to match the theme.
+    fn apply_theme(&mut self) {
+        pages::set_light(self.effective_theme() == "light");
+        let [bg, surface] = pages::base_colors();
+        #[cfg(target_os = "linux")]
+        lin::set_backdrop(&self.backdrop, bg);
+        #[cfg(windows)]
+        self.window.set_background_color(Some(bg));
+        if let Some(c) = &self.chrome {
+            let _ = c.set_background_color(bg);
+        }
+        for wv in self.sidebar.iter().chain(self.palette.view()) {
+            let _ = wv.set_background_color(surface);
+        }
+        for t in self.tabs.iter().filter(|t| !pages::is_web(&t.url)) {
+            if let Some(wv) = &t.webview {
+                let _ = wv.set_background_color(bg);
+            }
+        }
+    }
+
     fn chrome_height(&self) -> f64 {
         if self.fullscreen || self.html_fullscreen {
             0.0
@@ -499,7 +523,7 @@ impl App {
         let b = make_builder(&mut self.ctx, reg, false)
             .with_url(pages::url("chrome"))
             .with_bounds(bounds)
-            .with_background_color((28, 29, 32, 255))
+            .with_background_color(pages::base_colors()[0])
             .with_ipc_handler(move |req| {
                 let _ = proxy.send_event(UserEvent::ChromeIpc(req.into_body()));
             })
@@ -539,7 +563,7 @@ impl App {
         let b = make_builder(&mut self.ctx, reg, false)
             .with_url(pages::url("sidebar"))
             .with_bounds(bounds)
-            .with_background_color((43, 44, 49, 255))
+            .with_background_color(pages::base_colors()[1])
             .with_ipc_handler(move |req| {
                 let _ = proxy.send_event(UserEvent::SidebarIpc(req.into_body()));
             })
@@ -619,6 +643,8 @@ impl App {
         let mut b = b
             .with_bounds(bounds)
             .with_visible(visible)
+            // Without this an empty tab is white until its page draws.
+            .with_background_color(pages::base_colors()[0])
             .with_initialization_script(page_js)
             .with_ipc_handler(move |req| {
                 let uri = req.uri().to_string();
@@ -1972,6 +1998,9 @@ impl App {
         if lists_changed || old.list_update_hours != s.list_update_hours || (!old.adblock_enabled && s.adblock_enabled) {
             self.maybe_refresh_lists();
         }
+        if old.theme != s.theme {
+            self.apply_theme();
+        }
         #[cfg(windows)]
         if old.theme != s.theme {
             for t in &self.tabs {
@@ -2574,6 +2603,14 @@ impl App {
             }
             t.loading = started;
         }
+        if started {
+            // Websites that don't set a background expect white under them.
+            let t = &self.tabs[i];
+            let bg = if pages::is_web(&t.url) { (255, 255, 255, 255) } else { pages::base_colors()[0] };
+            if let Some(wv) = &t.webview {
+                let _ = wv.set_background_color(bg);
+            }
+        }
         if !started && self.repaint_on_load == Some(tab) && i == self.active {
             self.repaint_on_load = None;
             if let Some(wv) = &self.tabs[i].webview {
@@ -2973,7 +3010,11 @@ fn main() {
         net
     };
 
+    #[cfg(target_os = "linux")]
+    let backdrop = lin::backdrop(&window);
     let mut app = App {
+        #[cfg(target_os = "linux")]
+        backdrop,
         window,
         proxy,
         ctx: WebContext::new(Some(webdata)),
@@ -3042,6 +3083,7 @@ fn main() {
             }
         }
     }));
+    app.apply_theme();
     app.create_chrome();
     if app.settings().sidebar_open {
         app.ensure_sidebar();
@@ -3138,6 +3180,7 @@ fn main() {
             Event::WindowEvent { event, .. } => match event {
                 WindowEvent::Resized(_) | WindowEvent::ScaleFactorChanged { .. } => app.layout(),
                 WindowEvent::ThemeChanged(_) => {
+                    app.apply_theme();
                     app.chrome_dirty = true;
                     app.sidebar_dirty = true;
                 }

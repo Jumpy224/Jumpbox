@@ -386,3 +386,24 @@ pub fn recon(wv: &WebView, tab: u64, proxied: bool, proxy: EventLoopProxy<UserEv
         finish(data);
     });
 }
+
+// ---------------------------------------------------------------- window backdrop
+
+/// GTK's own colour (often white) shows for a moment while a webview starts or comes back
+/// into view, so colour the window and everything in it. Menus and dialogs keep their look.
+pub fn backdrop(window: &tao::window::Window) -> gtk::CssProvider {
+    use gtk::prelude::*;
+    use tao::platform::unix::WindowExtUnix;
+    let css = gtk::CssProvider::new();
+    window.gtk_window().style_context().add_class("jumpbox");
+    if let Some(screen) = gtk::gdk::Screen::default() {
+        gtk::StyleContext::add_provider_for_screen(&screen, &css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+    }
+    css
+}
+
+pub fn set_backdrop(css: &gtk::CssProvider, (r, g, b, _): wry::RGBA) {
+    use gtk::prelude::*;
+    let rule = format!("window.jumpbox, window.jumpbox box, window.jumpbox layout, window.jumpbox layout > * {{ background: rgb({r},{g},{b}); }}");
+    let _ = css.load_from_data(rule.as_bytes());
+}

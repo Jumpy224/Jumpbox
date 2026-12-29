@@ -29,6 +29,12 @@ pub struct Palette {
     height: f64,
 }
 
+impl Palette {
+    pub fn view(&self) -> Option<&WebView> {
+        self.view.as_ref()
+    }
+}
+
 impl App {
     pub fn toggle_palette(&mut self) {
         if self.palette.view.is_some() && self.palette.prompt.is_none() {
@@ -65,7 +71,7 @@ impl App {
         let b = make_builder(&mut self.ctx, reg, false)
             .with_url(pages::url("palette"))
             .with_bounds(rect(geom.0, geom.1, geom.2, geom.3))
-            .with_background_color((43, 44, 49, 255))
+            .with_background_color(pages::base_colors()[1])
             .with_ipc_handler(move |req| {
                 let _ = proxy.send_event(UserEvent::PaletteIpc(req.into_body()));
             })

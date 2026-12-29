@@ -134,6 +134,23 @@ mod tests {
 
 /// Script injected at document start into every tab. `keys` is the JSON array of
 /// shortcut combos the browser handles itself.
+/// Internal pages are served in the right theme from the start, so they never open in the
+/// wrong one and switch.
+static LIGHT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_light(light: bool) {
+    LIGHT.store(light, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Common.css --bg and --surface, for what shows before a page has drawn anything.
+pub fn base_colors() -> [wry::RGBA; 2] {
+    if LIGHT.load(std::sync::atomic::Ordering::Relaxed) {
+        [(243, 243, 245, 255), (255, 255, 255, 255)]
+    } else {
+        [(28, 29, 32, 255), (43, 44, 49, 255)]
+    }
+}
+
 pub fn page_script(keys: &str) -> String {
     PAGE_JS.replace("__JUMPBOX_KEYS__", keys)
 }
@@ -168,11 +185,16 @@ pub fn serve(req: Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
                 .unwrap();
         }
     };
+    let body = if mime == "text/html" && LIGHT.load(std::sync::atomic::Ordering::Relaxed) {
+        Cow::Owned(body.replacen("data-theme=\"dark\"", "data-theme=\"light\"", 1).into_bytes())
+    } else {
+        Cow::Borrowed(body.as_bytes())
+    };
     Response::builder()
         .status(200)
         .header("Content-Type", format!("{mime}; charset=utf-8"))
         .header("Cache-Control", "no-store")
-        .body(Cow::Borrowed(body.as_bytes()))
+        .body(body)
         .unwrap()
 }
 
