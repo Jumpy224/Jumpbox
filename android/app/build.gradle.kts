@@ -35,7 +35,7 @@ android {
         applicationIdSuffix = ".test"
         signingConfig = signingConfigs.getByName("debug")
     }
-    lint { abortOnError = true; checkReleaseBuilds = false; disable += setOf("SetTextI18n", "SetJavaScriptEnabled", "GradleDependency", "AndroidGradlePluginVersion") }
+    lint { textReport = true; abortOnError = true; checkReleaseBuilds = false; disable += setOf("SetTextI18n", "SetJavaScriptEnabled", "GradleDependency", "AndroidGradlePluginVersion") }
 }
 
 kotlin { compilerOptions { jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17) } }
