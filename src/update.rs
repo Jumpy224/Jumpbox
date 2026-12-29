@@ -345,6 +345,12 @@ mod tests {
     }
 
     #[test]
+    fn built_in_key_is_valid() {
+        let text = include_str!("../assets/update.pub");
+        assert!(PublicKey::from_base64(text.lines().nth(1).unwrap().trim()).is_ok());
+    }
+
+    #[test]
     fn versions() {
         assert_eq!(parse_version("0.10.3"), Some([0, 10, 3]));
         for bad in ["1.2", "1.2.3.4", "v1.2.3", "1.2.x", "1..3", "+1.2.3", "", "1.2.99999999999"] {
