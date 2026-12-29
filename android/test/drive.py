@@ -151,7 +151,14 @@ def visible(label, exact=False):
 
 def go(address, wait=4):
     tap("Address bar", wait=1)
-    sh("input text '" + address.replace(" ", "%s") + "'")
+    for _ in range(3):
+        sh("input text '" + address.replace(" ", "%s") + "'")
+        typed = next((t for t, d, _ in nodes() if d == "Edit address"), address)
+        if typed == address:
+            break
+        # Slow emulators sometimes repeat a key.
+        print("   typed", typed, "instead of", address)
+        sh("input keyevent MOVE_END; input keyevent " + " ".join(["DEL"] * (len(typed) + 2)))
     sh("input keyevent ENTER")
     time.sleep(wait)
 
@@ -213,21 +220,41 @@ def private():
     back()
 
 
-def desktop_site(path):
-    """Turning "Desktop site" on and off again must end up where it started."""
+def desktop_site(path, rounds):
+    """Turning "Desktop site" on and off again must end up where it started, every time."""
+    def wait():
+        start = time.time()
+        while time.time() - start < 30:
+            if last(path):
+                return dict(last(path), took=round(time.time() - start, 1))
+            time.sleep(.2)
+        return {}
+
     def switch():
         tap("Menu")
-        tap("Desktop site", wait=5)
-        return last(path)
-    go(SITE + path, 5)
-    first = last(path)
-    on, off = switch(), None
-    off = switch()
-    print("  ", path, "first", first, "on", on, "off", off, agents[-6:])
-    shot("desktop-off" + path.strip("/"))
-    check(f"desktop site turns on ({path})", on.get("kind") == "computer")
-    check(f"desktop site turns off ({path})", off.get("kind") == "phone")
-    check(f"and the page is phone-sized again ({path})", off.get("width") == first.get("width") and off.get("scale") == first.get("scale"))
+        reports.clear()
+        agents.clear()
+        tap("Desktop site", wait=0)
+        return wait()
+
+    reports.clear()
+    go(SITE + path, 0)
+    first = wait()
+    results = []
+    for _ in range(rounds):
+        on = switch()
+        off = switch()
+        results.append((on.get("kind"), on.get("took"), off.get("kind"), off.get("took"), agents[:]))
+        if not off:
+            shot("desktop-stuck")
+            print(adb("logcat", "-d", "-t", "150"))
+        same = off.get("width") == first.get("width") and off.get("scale") == first.get("scale")
+        if on.get("kind") != "computer" or off.get("kind") != "phone" or not same:
+            break
+    print("  ", path, results)
+    check(f"desktop site turns on ({path})", on.get("kind") == "computer", str(on))
+    check(f"desktop site turns off ({path})", off.get("kind") == "phone", str(off))
+    check(f"and the page is phone-sized again ({path})", same, f"{first} {off}")
 
 
 def bottom_bar(style):
@@ -293,8 +320,8 @@ def main():
 
     flash("opening a page in a new tab", lambda: go("10.0.2.2:8099/slow", 1), 12)
     flash("opening a new tab", lambda: (tap("Menu", wait=.7), tap("New tab", wait=1)), 12)
-    desktop_site("/fresh")
-    desktop_site("/sticky")
+    desktop_site("/fresh", 6)
+    desktop_site("/sticky", 2)
     adb("reverse", "tcp:8099", "tcp:8099")  # a second name for the test site
     for go_on in (False, True):
         go(SITE + "/m", 4)
