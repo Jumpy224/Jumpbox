@@ -12,7 +12,7 @@ android {
     compileSdk = 36
     defaultConfig {
         applicationId = "io.github.jumpy224.jumpbox"
-        minSdk = 29
+        minSdk = 28
         targetSdk = 36
         versionName = jumpbox.joinToString(".")
         versionCode = jumpbox[0] * 1_000_000 + jumpbox[1] * 1_000 + jumpbox[2]

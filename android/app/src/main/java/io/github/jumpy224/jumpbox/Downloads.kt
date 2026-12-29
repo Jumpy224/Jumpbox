@@ -26,7 +26,7 @@ class Downloads(private val app: MainActivity) {
         AlertDialog.Builder(app)
             .setTitle("Download $name?")
             .setMessage(if (name.endsWith(".apk", true)) "$about\n\nThis is an app. Only install it if you trust where it came from." else about)
-            .setPositiveButton("Download") { _, _ -> start(tab, url, agent, mime, name) }
+            .setPositiveButton("Download") { _, _ -> app.whenAllowedToSave { start(tab, url, agent, mime, name) } }
             .setNegativeButton("Cancel", null)
             .show()
     }

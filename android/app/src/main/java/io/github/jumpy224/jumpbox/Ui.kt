@@ -157,7 +157,7 @@ class Ui(val c: Context, val p: Palette) {
                 attributes = attributes.apply { fitInsetsTypes = 0 }
                 setDecorFitsSystemWindows(false)
             }
-            isNavigationBarContrastEnforced = false
+            if (Build.VERSION.SDK_INT >= 29) isNavigationBarContrastEnforced = false
         }
         d.show()
         return d

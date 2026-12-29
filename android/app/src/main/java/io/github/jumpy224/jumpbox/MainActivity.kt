@@ -1,9 +1,11 @@
 package io.github.jumpy224.jumpbox
 
+import android.Manifest
 import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -662,6 +664,23 @@ class MainActivity : Activity() {
             filePicked?.onReceiveValue(uris?.filter { it.scheme == "content" && it.authority?.startsWith(packageName) != true }?.toTypedArray())
             filePicked = null
         }
+    }
+
+    private var afterPermission: (() -> Unit)? = null
+
+    /** Android 9 has to ask before anything can be saved to the Downloads folder. */
+    fun whenAllowedToSave(then: () -> Unit) {
+        val need = Manifest.permission.WRITE_EXTERNAL_STORAGE
+        if (Build.VERSION.SDK_INT >= 29 || checkSelfPermission(need) == PackageManager.PERMISSION_GRANTED) return then()
+        afterPermission = then
+        requestPermissions(arrayOf(need), 3)
+    }
+
+    override fun onRequestPermissionsResult(request: Int, names: Array<out String>, results: IntArray) {
+        val then = afterPermission ?: return
+        afterPermission = null
+        if (results.firstOrNull() == PackageManager.PERMISSION_GRANTED) then()
+        else Toast.makeText(this, "Downloads need permission to save files", Toast.LENGTH_LONG).show()
     }
 
     /** mailto:, tel:, app links. Always asks, and says which app link it is. */

@@ -6,6 +6,7 @@ import android.content.Intent
 import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.net.Uri
+import android.os.Build
 import android.provider.Settings
 import android.text.Editable
 import android.text.TextWatcher
@@ -132,10 +133,7 @@ class Screens(private val app: MainActivity) {
             add(R.drawable.i_download, "Downloads") { downloads() }
             if (page && tab.error == null) {
                 add(R.drawable.i_search, "Find in page") { app.openFind() }
-                body.addView(ui.item(ui.drawable(R.drawable.i_desktop), "Desktop site", end = ui.text(if (tab.desktop) "On" else "Off", 14, p.muted).apply { setPadding(0, 0, ui.dp(8), 0) }, click = act {
-                    tab.desktop = !tab.desktop
-                    tab.web?.let { app.web.setAgent(it, tab.desktop); it.reload() }
-                }))
+                body.addView(ui.item(ui.drawable(R.drawable.i_desktop), "Desktop site", end = ui.text(if (tab.desktop) "On" else "Off", 14, p.muted).apply { setPadding(0, 0, ui.dp(8), 0) }, click = act { app.web.switchDesktop(tab) }))
             }
             add(R.drawable.i_settings, "Settings") { settings() }
         }
@@ -431,6 +429,11 @@ class Screens(private val app: MainActivity) {
     }
 
     private fun defaultBrowser() {
+        if (Build.VERSION.SDK_INT < 29) {
+            runCatching { app.startActivity(Intent(Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS)) }
+                .onFailure { Toast.makeText(app, "Set it in Settings, Apps, Default apps", Toast.LENGTH_LONG).show() }
+            return
+        }
         val roles = app.getSystemService(RoleManager::class.java)
         if (roles.isRoleHeld(RoleManager.ROLE_BROWSER)) {
             Toast.makeText(app, "Jumpbox is already your default browser", Toast.LENGTH_SHORT).show()

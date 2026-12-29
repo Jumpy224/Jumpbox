@@ -6,8 +6,8 @@ cd "$(dirname "$0")/core"
 bin=$(echo "${ANDROID_NDK_HOME:?set this to the NDK folder}"/toolchains/llvm/prebuilt/*/bin)
 build() { # <rust target> <clang name> <folder in the APK>
   local env=${1//-/_}
-  export "CC_$env=$bin/${2}29-clang" "AR_$env=$bin/llvm-ar"
-  export "CARGO_TARGET_${env^^}_LINKER=$bin/${2}29-clang"
+  export "CC_$env=$bin/${2}28-clang" "AR_$env=$bin/llvm-ar"
+  export "CARGO_TARGET_${env^^}_LINKER=$bin/${2}28-clang"
   # Newer phones use 16 KB memory pages.
   export "CARGO_TARGET_${env^^}_RUSTFLAGS=-C link-arg=-Wl,-z,max-page-size=16384"
   cargo build --release --locked --target "$1"

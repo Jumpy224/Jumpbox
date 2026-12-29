@@ -6,7 +6,9 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.net.Uri
+import android.net.http.SslCertificate
 import android.net.http.SslError
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
@@ -29,11 +31,14 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.EditText
 import androidx.webkit.ProfileStore
+import androidx.webkit.UserAgentMetadata
+import androidx.webkit.WebSettingsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
 import java.net.InetAddress
+import java.security.cert.CertificateFactory
 import java.security.cert.X509Certificate
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
@@ -122,6 +127,40 @@ class Web(private val app: MainActivity) {
         val real = WebSettings.getDefaultUserAgent(app).replace("; wv", "").replace(Regex("Version/\\S+ "), "")
         web.settings.userAgentString =
             if (desktop) real.replace(Regex("\\(Linux; Android[^)]*\\)"), "(X11; Linux x86_64)").replace(" Mobile ", " ") else real
+        // The same facts again, in the headers newer sites read instead.
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.USER_AGENT_METADATA)) {
+            val old = WebSettingsCompat.getUserAgentMetadata(web.settings)
+            WebSettingsCompat.setUserAgentMetadata(web.settings, UserAgentMetadata.Builder(old)
+                .setBrandVersionList(old.brandVersionList.filter { it.brand != "Android WebView" })
+                .setMobile(!desktop)
+                .setPlatform(if (desktop) "Linux" else "Android")
+                .build())
+        }
+    }
+
+    fun switchDesktop(tab: Tab) {
+        val w = tab.web ?: return
+        val to = if (tab.desktop) phoneAddress(tab) else tab.url
+        tab.desktop = !tab.desktop
+        tab.phoneUrl = if (tab.desktop) tab.url else null
+        tab.desktopUrl = null
+        setAgent(w, tab.desktop)
+        // The other version of the page may be cached under the same address.
+        w.settings.cacheMode = WebSettings.LOAD_NO_CACHE
+        app.load(tab, to)
+    }
+
+    /**
+     * Sites often keep phones and computers at different addresses (m. and www.) and only send
+     * people one way, so turning the setting off has to undo the move.
+     */
+    private fun phoneAddress(tab: Tab): String {
+        val phone = tab.phoneUrl ?: return tab.url
+        val landed = tab.desktopUrl ?: return tab.url
+        if (tab.url == landed) return phone
+        val now = Uri.parse(tab.url)
+        val moved = Uri.parse(landed).authority != Uri.parse(phone).authority && now.authority == Uri.parse(landed).authority
+        return if (moved) now.buildUpon().encodedAuthority(Uri.parse(phone).encodedAuthority).scheme(Uri.parse(phone).scheme).build().toString() else tab.url
     }
 
     // ---------------------------------------------------------------- ad blocking
@@ -199,6 +238,8 @@ class Web(private val app: MainActivity) {
 
         override fun onPageFinished(view: WebView, url: String) {
             tab.progress = 100
+            if (tab.desktop && tab.desktopUrl == null && tab.error == null) tab.desktopUrl = url
+            if (!tab.private) view.settings.cacheMode = WebSettings.LOAD_DEFAULT
             app.changed(tab)
         }
 
@@ -218,7 +259,7 @@ class Web(private val app: MainActivity) {
         override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, e: SslError) {
             val uri = Uri.parse(e.url)
             val host = uri.host.orEmpty()
-            val cert = e.certificate.x509Certificate
+            val cert = x509(e.certificate)
             if (cert != null && Pair(host, cert) in accepted) return handler.proceed()
             handler.cancel()
             // Something inside the page: leave it out, the page itself is fine.
@@ -312,6 +353,12 @@ class Web(private val app: MainActivity) {
             (web.parent as? ViewGroup)?.removeView(web)
             web.stopLoading()
             web.destroy()
+        }
+
+        private fun x509(c: SslCertificate): X509Certificate? {
+            if (Build.VERSION.SDK_INT >= 29) return c.x509Certificate
+            val der = SslCertificate.saveState(c)?.getByteArray("x509-certificate") ?: return null
+            return runCatching { CertificateFactory.getInstance("X.509").generateCertificate(der.inputStream()) as X509Certificate }.getOrNull()
         }
 
         /** Addresses that can only be on the user's own network. */

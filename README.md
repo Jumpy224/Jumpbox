@@ -16,7 +16,7 @@ Windows 10/11 already include the WebView2 runtime.
 
 ## Android (early)
 
-`android/` is a version for phones and tablets with Android 10 or newer. It has its own touch
+`android/` is a version for phones and tablets with Android 9 or newer. It has its own touch
 interface, draws pages with Android System WebView, and shares the ad blocker, the page script and
 the address rules with the desktop version (`android/core` compiles them from `src/`).
 

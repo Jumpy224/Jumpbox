@@ -16,6 +16,9 @@ class Tab(val id: Long, val private: Boolean, @Volatile var url: String = "", va
     var thumb: Bitmap? = null
     var error: PageError? = null
     var desktop = false
+    /** Where the tab was when "Desktop site" was turned on, and where the site took it then. */
+    var phoneUrl: String? = null
+    var desktopUrl: String? = null
     var lastUsed = 0L
     /** Tab this one was opened from: Back returns there. */
     var parent: Long? = null

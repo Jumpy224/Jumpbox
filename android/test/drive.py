@@ -18,7 +18,7 @@ import xml.etree.ElementTree as ET
 
 PKG = "io.github.jumpy224.jumpbox.test"
 SITE = "http://10.0.2.2:8099"
-reports, requests, failed, agents = [], [], [], []
+reports, requests, failed, agents, hints = [], [], [], [], []
 
 PAGE = """<!doctype html><meta name=viewport content="width=device-width"><title>%s</title>
 <style>%s</style><h1>%s</h1><p><a id=a href="/second">Second page</a></p>
@@ -41,6 +41,14 @@ class Site(http.server.BaseHTTPRequestHandler):
         elif url.path == "/file.bin":
             body, kind = b"x" * 5000, "application/octet-stream"
             extra = [("Content-Disposition", 'attachment; filename="test file.bin"')]
+        elif url.path == "/m" and "Mobile" not in self.headers.get("User-Agent", ""):
+            # A phone address that sends computers elsewhere. That place never sends phones back.
+            self.send_response(302)
+            self.send_header("Location", "http://localhost:8099/www")
+            self.end_headers()
+            return
+        elif url.path in ("/m", "/m2", "/www", "/www2"):
+            body = f"<title>at {url.path}</title><h1>at {url.path}</h1><script>fetch('/report?host='+location.hostname+'&page={url.path}')</script><p><a href='/www2'>Go on</a></p>".encode()
         elif url.path in ("/sticky", "/fresh"):
             # Like many sites: a different page for phones, chosen by the browser's name.
             # /sticky also says "nothing changed" whenever asked, whoever is asking.
@@ -83,6 +91,7 @@ class Site(http.server.BaseHTTPRequestHandler):
 class Secure(Site):
     def do_GET(self):
         body = b"<title>secure</title><h1>over https</h1>"
+        hints.append((self.headers.get("Sec-CH-UA-Mobile"), self.headers.get("Sec-CH-UA-Platform"), self.headers.get("Sec-CH-UA")))
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
         self.send_header("Content-Length", str(len(body)))
@@ -247,6 +256,7 @@ def main():
     secure.socket = tls.wrap_socket(secure.socket, server_side=True, do_handshake_on_connect=False)
     threading.Thread(target=secure.serve_forever, daemon=True).start()
     sh("settings put global window_animation_scale 0; settings put secure show_ime_with_hard_keyboard 0")
+    print("Android", sh("getprop ro.build.version.release").strip())
     sh("cmd uimode night no")  # the phone is light; Jumpbox should be dark anyway
     print(adb("install", "-r", "-t", sys.argv[1]).strip())
     adb("logcat", "-c")
@@ -285,6 +295,20 @@ def main():
     flash("opening a new tab", lambda: (tap("Menu", wait=.7), tap("New tab", wait=1)), 12)
     desktop_site("/fresh")
     desktop_site("/sticky")
+    adb("reverse", "tcp:8099", "tcp:8099")  # a second name for the test site
+    for go_on in (False, True):
+        go(SITE + "/m", 4)
+        reports.clear()
+        tap("Menu")
+        tap("Desktop site", wait=5)
+        check("a site can send computers to another address", last("/www").get("host") == "localhost", str(reports))
+        if go_on:
+            tap("Go on", wait=3)
+        reports.clear()
+        tap("Menu")
+        tap("Desktop site", wait=5)
+        want = "/www2" if go_on else "/m"
+        check(f"turning it off goes back to the phone address ({want})", last(want).get("host") == "10.0.2.2", str(reports))
     go(SITE + "/bare")
     shot("bare")
 
@@ -346,7 +370,10 @@ def main():
     tap("Download link", wait=3)
     shot("download")
     check("downloads ask first", visible("file.bin?"))
-    tap("Download", wait=6)
+    tap("Download", wait=3)
+    if visible("Allow", True) or visible("ALLOW", True):  # Android 9 asks before saving
+        tap("ALLOW" if visible("ALLOW", True) else "Allow", wait=3)
+    time.sleep(4)
     tap("Menu")
     tap("Downloads")
     shot("downloads")
@@ -365,6 +392,14 @@ def main():
     shot("cert2")
     check("and can be accepted on your own network", visible("over https"))
     check("without a padlock", visible("Not secure"))
+    if hints and hints[-1][0]:
+        phone = hints[-1]
+        tap("Menu")
+        tap("Desktop site", wait=5)
+        check("the newer headers agree about phone or computer", phone[0] == "?1" and hints[-1][0] == "?0" and "WebView" not in phone[2], f"{phone} {hints[-1]}")
+        tap("Menu")
+        tap("Desktop site", wait=5)
+        check("and change back", hints[-1][0] == "?1", str(hints[-1]))
     go(SITE + "/auth", 3)
     check("servers can ask for a password", visible("Sign in to 10.0.2.2"))
     tap("Cancel")
