@@ -22,6 +22,8 @@ jobs:
         run: |
           rustup update stable && rustup default stable
           rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+      - name: Test the Rust half
+        run: cargo test --locked --manifest-path android/core/Cargo.toml
       - name: Rust half
         run: android/build-core.sh
       - name: App
@@ -40,6 +42,10 @@ jobs:
   test:
     needs: build
     runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        android: [29, 36] # the oldest supported and the newest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
@@ -55,7 +61,7 @@ jobs:
           mkdir -p "$ANDROID_AVD_HOME"
           for d in cmdline-tools/latest/bin platform-tools emulator; do echo "$ANDROID_HOME/$d" >> "$GITHUB_PATH"; done
           export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
-          image="system-images;android-36;google_apis;x86_64"
+          image="system-images;android-${{ matrix.android }};google_apis;x86_64"
           yes 2>/dev/null | sdkmanager --install emulator "$image" > /tmp/sdk.log || { tail -20 /tmp/sdk.log; exit 1; }
           echo no | avdmanager create avd -n phone -k "$image" -d pixel_6
           nohup emulator -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 > /tmp/emulator.log 2>&1 &

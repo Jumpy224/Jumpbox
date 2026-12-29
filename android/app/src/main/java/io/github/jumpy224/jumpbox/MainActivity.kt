@@ -713,6 +713,7 @@ class MainActivity : Activity() {
         super.onStop()
         main.removeCallbacks(save)
         save.run()
+        store.flush() // a theme change starts the next screen straight away
         store.blockedTotal += unsavedBlocked
         unsavedBlocked = 0
     }

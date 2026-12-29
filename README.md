@@ -14,6 +14,24 @@ history, downloads and settings. The Windows build is a ~5.5 MB `.exe`.
 Download the Windows build and run `Jumpbox.exe`.
 Windows 10/11 already include the WebView2 runtime.
 
+## Android (early)
+
+`android/` is a version for phones and tablets with Android 10 or newer. It has its own touch
+interface, draws pages with Android System WebView, and shares the ad blocker, the page script and
+the address rules with the desktop version (`android/core` compiles them from `src/`).
+
+It has tabs, private tabs with separate cookies, ad blocking, bookmarks, history, downloads, find
+in page, desktop sites and dark/light themes, and can be your default browser. It doesn't have tab
+groups, the testing tools or self-updating yet, websites can't use the camera, microphone or
+location, and ads sent over websockets aren't blocked.
+
+Building it needs the Android SDK and NDK:
+
+    android/build-core.sh
+    cd android && ./gradlew assemblePreview
+
+GitHub builds it on every change and uses it in emulators (`android/test/drive.py`).
+
 ## Features
 
 **Tabs**
@@ -204,6 +222,7 @@ src/
   find.rs      find in page (Linux)
   isolate.rs   security levels, isolated sessions, proxy switch (+ tests)
   update.rs    signed updates from GitHub releases (+ tests)
+  shared.rs    what the Android version shares (with shield.rs)
   recon.rs     recon panel: analysis and report (+ tests)
   storage.rs   settings / session / bookmarks / history / downloads persistence
   pages.rs     jumpbox:// internal pages and URL helpers

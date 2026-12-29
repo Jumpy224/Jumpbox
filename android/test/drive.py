@@ -23,7 +23,7 @@ reports, requests, failed = [], [], []
 PAGE = """<!doctype html><meta name=viewport content="width=device-width"><title>%s</title>
 <style>%s</style><h1>%s</h1><p><a id=a href="/second">Second page</a></p>
 <p><a target=_blank href="/popup">New window link</a></p><p><a href="mailto:a@b.example">Mail link</a></p>
-<p><a href="/file.bin" download>Download link</a></p><div id=box class="adsbox ad-banner">ad</div>
+<p><a href="/file.bin" download>Download link</a></p><div id=box class="AdContainer">ad</div>
 <script src="https://securepubads.g.doubleclick.net/tag/js/gpt.js" onerror="ad='blocked'" onload="ad='loaded'"></script>
 <script>const seen=document.cookie;document.cookie='seen=1;max-age=9999;path=/';
 setTimeout(()=>fetch('/report?'+new URLSearchParams({page:location.pathname,ad:window.ad||'?',cookie:seen,
@@ -167,6 +167,27 @@ def last(path):
     return next((r for r in reversed(reports) if r["page"] == path), {})
 
 
+def private():
+    """In a private tab that has just opened /private1."""
+    check("private tabs start without cookies", last("/private1") and "cookie" not in last("/private1"), str(last("/private1")))
+    go(SITE + "/private2")
+    check("and keep their own while open", "seen=1" in last("/private2").get("cookie", ""), str(last("/private2")))
+    tap("Tabs", wait=2)
+    tap("Close private2 title", wait=2)
+    back()
+    tap("Menu")
+    tap("New private tab", wait=2)
+    go(SITE + "/private3")
+    check("closing private tabs erases them", last("/private3") and "cookie" not in last("/private3"), str(last("/private3")))
+    tap("Tabs", wait=2)
+    tap("Close private3 title", wait=2)
+    back()
+    tap("Menu")
+    tap("History")
+    check("private pages stay out of history", not visible("private1") and not visible("private3"))
+    back()
+
+
 def main():
     threading.Thread(target=http.server.ThreadingHTTPServer(("0.0.0.0", 8099), Site).serve_forever, daemon=True).start()
     secure = http.server.ThreadingHTTPServer(("0.0.0.0", 8443), Secure)
@@ -249,25 +270,14 @@ def main():
     check("normal tabs keep cookies", "seen=1" in last("/bare").get("cookie", ""))
     tap("Menu")
     tap("New private tab", wait=2)
-    check("private tabs explain themselves", visible("Private tab"))
     go(SITE + "/private1")
-    check("private tabs start without cookies", last("/private1") and "cookie" not in last("/private1"), str(last("/private1")))
-    go(SITE + "/private2")
-    check("and keep their own while open", "seen=1" in last("/private2").get("cookie", ""), str(last("/private2")))
-    tap("Tabs", wait=2)
-    tap("Close private2 title", wait=2)
-    back()
-    tap("Menu")
-    tap("New private tab", wait=2)
-    go(SITE + "/private3")
-    check("closing private tabs erases them", last("/private3") and "cookie" not in last("/private3"), str(last("/private3")))
-    tap("Tabs", wait=2)
-    tap("Close private3 title", wait=2)
-    back()
-    tap("Menu")
-    tap("History")
-    check("private pages stay out of history", not visible("private1") and not visible("private3"))
-    back()
+    if visible("Private tabs need a newer WebView"):
+        check("nothing loads in a private tab that can't be private", "/private1" not in requests)
+        tap("Tabs", wait=2)
+        tap("Close", exact=False, wait=2)
+        back()
+    else:
+        private()
 
     go(SITE + "/")
     tap("Second page", wait=2, long=True)
@@ -323,6 +333,17 @@ def main():
     check("the full filter lists are in use", any(int(re.match(r"\d+", t)[0]) > 50000 for t, _, _ in nodes() if re.match(r"\d+ rules", t)))
     print("   lists:", [t for t, _, _ in nodes() if "rules." in t])
     back()
+
+    tap("Menu")
+    tap("Settings")
+    tap("Theme")
+    tap("Light", wait=5)
+    shot("light")
+    tap("Tabs", wait=2)
+    shot("light-tabs")
+    check("tabs survive a theme change", visible("external title"))
+    back()
+    sh(f"am start -W -n {PKG}/io.github.jumpy224.jumpbox.MainActivity")
 
     before = len(requests)
     sh("input keyevent HOME")

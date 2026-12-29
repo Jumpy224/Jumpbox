@@ -7,6 +7,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 class Entry(val url: String, var title: String, val time: Long)
 
@@ -88,6 +89,11 @@ class Store(context: Context) {
         val o = runCatching { JSONObject(String(AtomicFile(File(dir, "tabs.json")).readFully())) }.getOrNull()
             ?: return Pair(emptyList(), 0)
         return Pair(entries(o.optJSONArray("tabs")), o.optInt("active"))
+    }
+
+    /** Wait for everything to be on disk. */
+    fun flush() {
+        runCatching { disk.submit {}.get(2, TimeUnit.SECONDS) }
     }
 
     private fun json(list: List<Entry>) = JSONArray().also { a ->
