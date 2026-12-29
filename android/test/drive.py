@@ -1,0 +1,338 @@
+#!/usr/bin/env python3
+"""Uses the app in an emulator like a person would, against a local test site.
+
+    drive.py <apk>      (an emulator must be running; exits 1 if a check fails)
+
+Small screenshots go into the output as base64 so a run can be looked at afterwards.
+"""
+import base64
+import http.server
+import re
+import ssl
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+import xml.etree.ElementTree as ET
+
+PKG = "io.github.jumpy224.jumpbox.test"
+SITE = "http://10.0.2.2:8099"
+reports, requests, failed = [], [], []
+
+PAGE = """<!doctype html><meta name=viewport content="width=device-width"><title>%s</title>
+<style>%s</style><h1>%s</h1><p><a id=a href="/second">Second page</a></p>
+<p><a target=_blank href="/popup">New window link</a></p><p><a href="mailto:a@b.example">Mail link</a></p>
+<p><a href="/file.bin" download>Download link</a></p><div id=box class="adsbox ad-banner">ad</div>
+<script src="https://securepubads.g.doubleclick.net/tag/js/gpt.js" onerror="ad='blocked'" onload="ad='loaded'"></script>
+<script>const seen=document.cookie;document.cookie='seen=1;max-age=9999;path=/';
+setTimeout(()=>fetch('/report?'+new URLSearchParams({page:location.pathname,ad:window.ad||'?',cookie:seen,
+dark:matchMedia('(prefers-color-scheme: dark)').matches,agent:navigator.userAgent,popup:!!window.opener})),1200)</script>"""
+
+
+class Site(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        requests.append(self.path)
+        url = urllib.parse.urlparse(self.path)
+        kind, extra = "text/html", []
+        if url.path == "/report":
+            reports.append(dict(urllib.parse.parse_qsl(url.query)))
+            body = b""
+        elif url.path == "/file.bin":
+            body, kind = b"x" * 5000, "application/octet-stream"
+            extra = [("Content-Disposition", 'attachment; filename="test file.bin"')]
+        elif url.path == "/auth" and not self.headers.get("Authorization"):
+            self.send_response(401)
+            self.send_header("WWW-Authenticate", 'Basic realm="x"')
+            self.end_headers()
+            return
+        else:
+            if url.path == "/slow":
+                time.sleep(1.5)
+            dark = "body{background:#111;color:#eee}a{color:#8cf}h1{font-size:30px}p{margin:22px 0}"
+            name = url.path.strip("/") or "first"
+            body = (PAGE % (name + " title", "" if url.path == "/bare" else dark, name)).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(body)))
+        for h in extra:
+            self.send_header(*h)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *a):
+        pass
+
+
+class Secure(Site):
+    def do_GET(self):
+        body = b"<title>secure</title><h1>over https</h1>"
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+
+def adb(*a, binary=False):
+    out = subprocess.run(["adb", *a], capture_output=True, timeout=120).stdout
+    return out if binary else out.decode(errors="replace")
+
+
+def sh(cmd):
+    return adb("shell", cmd)
+
+
+def nodes():
+    for _ in range(4):
+        x = adb("exec-out", "uiautomator dump /dev/tty")
+        m = re.search(r"<\?xml.*</hierarchy>", x, re.S)
+        if m:
+            out = []
+            for n in ET.fromstring(m[0]).iter("node"):
+                b = list(map(int, re.findall(r"\d+", n.get("bounds"))))
+                out.append((n.get("text") or "", n.get("content-desc") or "", b))
+            return out
+        time.sleep(1)
+    return []
+
+
+def find(label, exact=True):
+    for text, desc, b in nodes():
+        if b[2] > b[0] and b[3] > b[1] and any(label == s or (not exact and label.lower() in s.lower()) for s in (text, desc)):
+            return ((b[0] + b[2]) // 2, (b[1] + b[3]) // 2)
+
+
+def tap(label, exact=True, wait=1.5, long=False):
+    at = None
+    for _ in range(5):
+        at = find(label, exact)
+        if at:
+            break
+        time.sleep(1)
+    if not at:
+        check(f"'{label}' is on screen", False)
+        print("   on screen:", [t or d for t, d, _ in nodes() if t or d][:60])
+        shot("missing")
+        return False
+    sh(f"input swipe {at[0]} {at[1]} {at[0]} {at[1]} 900" if long else f"input tap {at[0]} {at[1]}")
+    time.sleep(wait)
+    return True
+
+
+def visible(label, exact=False):
+    return find(label, exact) is not None
+
+
+def go(address, wait=4):
+    tap("Address bar", wait=1)
+    sh("input text '" + address.replace(" ", "%s") + "'")
+    sh("input keyevent ENTER")
+    time.sleep(wait)
+
+
+def back(wait=1.5):
+    sh("input keyevent BACK")
+    time.sleep(wait)
+
+
+def check(what, ok, detail=""):
+    print(("ok    " if ok else "FAIL  ") + what + (f"   {detail}" if detail and not ok else ""), flush=True)
+    if not ok:
+        failed.append(what)
+
+
+def shot(name):
+    png = adb("exec-out", "screencap -p", binary=True)
+    jpg = subprocess.run(["convert", "png:-", "-resize", "300x", "-quality", "45", "jpg:-"], input=png, capture_output=True).stdout
+    print(f"@@shot {name} {base64.b64encode(jpg).decode()}", flush=True)
+
+
+def flash(what, action, seconds=6):
+    """Record the screen during `action` and count frames that are mostly white."""
+    rec = subprocess.Popen(["adb", "shell", f"screenrecord --time-limit {seconds} /sdcard/r.mp4"])
+    time.sleep(1.5)
+    action()
+    rec.wait()
+    time.sleep(1)
+    adb("pull", "/sdcard/r.mp4", "/tmp/r.mp4")
+    raw = subprocess.run(["ffmpeg", "-loglevel", "error", "-i", "/tmp/r.mp4", "-vf", "scale=40:80,format=gray", "-f", "rawvideo", "-"], capture_output=True).stdout
+    frames = [raw[i:i + 3200] for i in range(0, len(raw) - 3199, 3200)]
+    white = [i for i, f in enumerate(frames) if sum(p > 200 for p in f) > 3200 * .3]
+    check(f"no white flash: {what}", len(frames) > 3 and not white, f"{len(white)} of {len(frames)} frames, at {white[:8]}")
+
+
+def last(path):
+    return next((r for r in reversed(reports) if r["page"] == path), {})
+
+
+def main():
+    threading.Thread(target=http.server.ThreadingHTTPServer(("0.0.0.0", 8099), Site).serve_forever, daemon=True).start()
+    secure = http.server.ThreadingHTTPServer(("0.0.0.0", 8443), Secure)
+    subprocess.run("openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj /CN=10.0.2.2 -addext subjectAltName=IP:10.0.2.2 -keyout /tmp/k.pem -out /tmp/c.pem", shell=True, check=True, capture_output=True)
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.load_cert_chain("/tmp/c.pem", "/tmp/k.pem")
+    secure.socket = tls.wrap_socket(secure.socket, server_side=True, do_handshake_on_connect=False)
+    threading.Thread(target=secure.serve_forever, daemon=True).start()
+    sh("settings put global window_animation_scale 0; settings put secure show_ime_with_hard_keyboard 0")
+    sh("cmd uimode night no")  # the phone is light; Jumpbox should be dark anyway
+    print(adb("install", "-r", "-t", sys.argv[1]).strip())
+    adb("logcat", "-c")
+    start = time.time()
+    print(sh(f"am start -W -n {PKG}/io.github.jumpy224.jumpbox.MainActivity"))
+    time.sleep(4)
+    shot("start")
+    check("starts on the start page", visible("Search or enter address"))
+
+    go(SITE + "/")
+    shot("page")
+    r = last("/")
+    check("a page loads", "/" in requests)
+    check("the ad script is blocked", r.get("ad") == "blocked", str(r))
+    check("websites are told it's dark", r.get("dark") == "true", str(r))
+    check("looks like a normal browser", "; wv" not in r.get("agent", "; wv") and "Version/" not in r.get("agent", ""), r.get("agent", ""))
+    check("http is marked not secure", visible("Not secure"))
+
+    tap("Second page", wait=3)
+    check("links open", "/second" in requests)
+    back(3)
+    check("back returns", visible("first", True) or visible("Second page"))
+
+    tap("New window link", wait=4)
+    check("a new-window link opens a tab", "/popup" in requests)
+    tap("Tabs", wait=2)
+    shot("tabs")
+    check("both tabs are listed", visible("popup title") and visible("first title"))
+    tap("Close popup title", wait=2)
+    check("a tab closes", not visible("popup title"))
+    tap("New tab", wait=2)
+
+    flash("opening a page in a new tab", lambda: go("10.0.2.2:8099/slow", 1), 12)
+    flash("opening a new tab", lambda: (tap("Menu", wait=.7), tap("New tab", wait=1)), 12)
+    go(SITE + "/bare")
+    shot("bare")
+
+    tap("Ad blocker")
+    shot("shield")
+    check("the shield counts blocks", visible("1 request blocked"))
+    tap("Block ads on 10.0.2.2", wait=4)
+    check("ads can be allowed on one site", last("/bare").get("ad") != "blocked", str(last("/bare")))
+    tap("Ad blocker")
+    tap("Block ads on 10.0.2.2", wait=4)
+    check("and blocked again", last("/bare").get("ad") == "blocked", str(last("/bare")))
+
+    tap("Menu")
+    shot("menu")
+    tap("Add bookmark")
+    tap("Menu")
+    tap("Bookmarks")
+    check("bookmarks are kept", visible("bare title"))
+    back()
+    tap("Menu")
+    tap("History")
+    shot("history")
+    check("history is kept", visible("second title"))
+    back()
+    tap("Menu")
+    tap("Find in page")
+    sh("input text page")
+    time.sleep(1.5)
+    shot("find")
+    check("find in page counts matches", visible("1/1"))
+    back()
+    if visible("Close find"):
+        back()
+
+    # Private: no cookies from the normal tabs, nothing left behind.
+    check("normal tabs keep cookies", "seen=1" in last("/bare").get("cookie", ""))
+    tap("Menu")
+    tap("New private tab", wait=2)
+    check("private tabs explain themselves", visible("Private tab"))
+    go(SITE + "/private1")
+    check("private tabs start without cookies", last("/private1").get("cookie") == "", str(last("/private1")))
+    go(SITE + "/private2")
+    check("and keep their own while open", "seen=1" in last("/private2").get("cookie", ""), str(last("/private2")))
+    tap("Tabs", wait=2)
+    tap("Close private2 title", wait=2)
+    back()
+    tap("Menu")
+    tap("New private tab", wait=2)
+    go(SITE + "/private3")
+    check("closing private tabs erases them", last("/private3").get("cookie") == "", str(last("/private3")))
+    tap("Tabs", wait=2)
+    tap("Close private3 title", wait=2)
+    back()
+    tap("Menu")
+    tap("History")
+    check("private pages stay out of history", not visible("private1") and not visible("private3"))
+    back()
+
+    go(SITE + "/")
+    tap("Mail link", wait=2)
+    check("app links ask first", visible("Open another app?"))
+    tap("Cancel")
+    tap("Download link", wait=3)
+    shot("download")
+    check("downloads ask first", visible("Download test file.bin?"))
+    tap("Download", wait=6)
+    tap("Menu")
+    tap("Downloads")
+    shot("downloads")
+    check("the file is downloaded", visible("test file.bin") and "test" in sh("ls /sdcard/Download"), sh("ls /sdcard/Download"))
+    back()
+
+    go("nothing-here.invalid", 5)
+    shot("error")
+    check("a missing site shows an error", visible("Page didn't load"))
+    back(3)
+    check("back leaves the error", not visible("Page didn't load"))
+    go("https://10.0.2.2:8443", 6)
+    shot("cert")
+    check("a self-signed certificate is explained", visible("Connection isn't private"))
+    tap("Continue until", exact=False, wait=5)
+    shot("cert2")
+    check("and can be accepted on your own network", visible("over https"))
+    go(SITE + "/auth", 3)
+    check("servers can ask for a password", visible("Sign in to 10.0.2.2"))
+    tap("Cancel")
+
+    sh(f"am start -a android.intent.action.VIEW -d {SITE}/external -n {PKG}/io.github.jumpy224.jumpbox.MainActivity")
+    time.sleep(4)
+    check("links from other apps open", "/external" in requests)
+    sh(f"am start -a android.intent.action.VIEW -d file:///data/data/{PKG}/files/tabs.json -n {PKG}/io.github.jumpy224.jumpbox.MainActivity")
+    time.sleep(2)
+    check("other apps can't open files with it", visible("10.0.2.2"))
+
+    tap("Menu")
+    tap("Settings")
+    shot("settings")
+    check("settings open", visible("Search engine"))
+    for _ in range(2):
+        sh("input swipe 500 1500 500 500 300")
+    time.sleep(1)
+    shot("settings2")
+    print("   lists:", [t for t, _, _ in nodes() if "rules." in t])
+    back()
+
+    before = len(requests)
+    sh("input keyevent HOME")
+    time.sleep(2)
+    sh(f"am force-stop {PKG}")
+    sh(f"am start -W -n {PKG}/io.github.jumpy224.jumpbox.MainActivity")
+    time.sleep(5)
+    check("the last tab comes back after a restart", "/external" in requests[before:], str(requests[before:]))
+    sh("content insert --uri content://settings/system --bind name:s:accelerometer_rotation --bind value:i:0; settings put system user_rotation 1")
+    time.sleep(3)
+    shot("landscape")
+    sh("settings put system user_rotation 0")
+
+    crash = adb("logcat", "-d", "-b", "crash")
+    check("no crashes", PKG not in crash, crash[-3000:])
+    print("   app log:", "\n".join(l for l in adb("logcat", "-d").splitlines() if re.search(r"jumpbox|AndroidRuntime", l, re.I))[-2500:])
+    print(f"   took {time.time() - start:.0f}s; WebView {re.findall(r'versionName=(\S+)', sh('dumpsys package com.google.android.webview'))[:1]}")
+    print(f"{len(failed)} failed" + "".join("\n  - " + f for f in failed))
+    sys.exit(bool(failed))
+
+
+if __name__ == "__main__":
+    main()

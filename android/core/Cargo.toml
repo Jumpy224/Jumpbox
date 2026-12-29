@@ -1,0 +1,31 @@
+[package]
+name = "jumpbox-core"
+version = "0.0.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "The Rust half of Jumpbox for Android: ad blocking and address parsing, shared with the desktop version"
+
+[lib]
+name = "jumpbox"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+adblock = { version = "0.13", default-features = false, features = ["embedded-domain-resolver", "full-regex-handling"] }
+jni = "0.21"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = "3"
+url = "2"
+
+# Only so the shared code's desktop tests also run on a Linux development machine.
+[target.'cfg(target_os = "linux")'.dependencies]
+adblock = { version = "0.13", default-features = false, features = ["content-blocking"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+strip = true
+
+[workspace]

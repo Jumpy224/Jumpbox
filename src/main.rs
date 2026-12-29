@@ -23,6 +23,7 @@ mod isolate;
 mod pages;
 mod palette;
 mod recon;
+mod shared;
 mod shield;
 mod storage;
 mod update;
@@ -336,24 +337,6 @@ fn os_reveal(path: &str) {
     }
 }
 
-fn looks_like_host(s: &str) -> bool {
-    if s.is_empty() || s.contains(char::is_whitespace) {
-        return false;
-    }
-    let host = s.split(['/', '?', '#']).next().unwrap_or("");
-    let host = match host.rsplit_once(':') {
-        Some((h, port)) if !port.is_empty() && port.chars().all(|c| c.is_ascii_digit()) => h,
-        _ => host,
-    };
-    if host == "localhost" || host.parse::<std::net::IpAddr>().is_ok() {
-        return true;
-    }
-    match host.rsplit_once('.') {
-        Some((name, tld)) => !name.is_empty() && tld.len() >= 2 && tld.chars().all(|c| c.is_ascii_alphabetic()),
-        None => false,
-    }
-}
-
 fn str_of<'a>(v: &'a Value, k: &str) -> &'a str {
     v.get(k).and_then(Value::as_str).unwrap_or("")
 }
@@ -485,7 +468,7 @@ impl App {
                 return s.to_string();
             }
         }
-        if looks_like_host(s) {
+        if shared::looks_like_host(s) {
             let host = s.split(['/', ':']).next().unwrap_or("");
             if host == "localhost" || host.parse::<std::net::IpAddr>().is_ok() {
                 return format!("http://{s}");
@@ -2827,7 +2810,7 @@ impl App {
             #[cfg(target_os = "linux")]
             UserEvent::HttpsFailed { tab, url } => {
                 if let Some(wv) = self.tab_idx(tab).and_then(|i| self.tabs[i].webview.as_ref()) {
-                    let _ = wv.load_url(&format!("{}?u={}", pages::url("insecure"), storage::encode_query(&url)));
+                    let _ = wv.load_url(&format!("{}?u={}", pages::url("insecure"), shared::encode_query(&url)));
                 }
             }
             #[cfg(target_os = "linux")]

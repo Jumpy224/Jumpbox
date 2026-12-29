@@ -6,14 +6,9 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
 
-pub fn now_secs() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
-}
+use crate::shared;
+pub use crate::shared::{default_filter_lists, now_secs, FilterList};
 
 pub fn data_dir() -> PathBuf {
     let base = dirs::data_dir().unwrap_or_else(|| PathBuf::from("."));
@@ -45,13 +40,6 @@ pub fn save_json<T: Serialize>(path: &Path, value: &T) {
 }
 
 // ---------------------------------------------------------------- settings
-
-#[derive(Serialize, Deserialize, Clone, Debug)]
-pub struct FilterList {
-    pub name: String,
-    pub url: String,
-    pub enabled: bool,
-}
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(default)]
@@ -180,39 +168,9 @@ impl Default for Settings {
     }
 }
 
-pub fn default_filter_lists() -> Vec<FilterList> {
-    let l = |name: &str, url: &str, enabled: bool| FilterList {
-        name: name.into(),
-        url: url.into(),
-        enabled,
-    };
-    vec![
-        l("EasyList", "https://easylist.to/easylist/easylist.txt", true),
-        l("EasyPrivacy", "https://easylist.to/easylist/easyprivacy.txt", true),
-        l(
-            "Peter Lowe's Ad and tracking server list",
-            "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=adblockplus&showintro=0&mimetype=plaintext",
-            true,
-        ),
-        l("uBlock filters", "https://ublockorigin.github.io/uAssets/filters/filters.txt", true),
-        l("uBlock filters - Privacy", "https://ublockorigin.github.io/uAssets/filters/privacy.txt", true),
-        l("Fanboy's Annoyance (popups, social widgets)", "https://easylist.to/easylist/fanboy-annoyance.txt", false),
-        l("EasyList Cookie (cookie banners)", "https://secure.fanboy.co.nz/fanboy-cookiemonster.txt", false),
-    ]
-}
-
 impl Settings {
     pub fn search_url(&self, query: &str) -> String {
-        let template = match self.search_engine.as_str() {
-            "google" => "https://www.google.com/search?q=%s",
-            "bing" => "https://www.bing.com/search?q=%s",
-            "brave" => "https://search.brave.com/search?q=%s",
-            "startpage" => "https://www.startpage.com/do/search?q=%s",
-            "ecosia" => "https://www.ecosia.org/search?q=%s",
-            "custom" if self.custom_search.contains("%s") => self.custom_search.as_str(),
-            _ => "https://duckduckgo.com/?q=%s",
-        };
-        template.replace("%s", &encode_query(query))
+        shared::search_url(&self.search_engine, &self.custom_search, query)
     }
 
     /// Clamp anything a settings page could send that would break layout.
@@ -256,18 +214,6 @@ impl Settings {
         self.filter_lists
             .retain(|l| l.url.starts_with("https://") || l.url.starts_with("http://"));
     }
-}
-
-pub fn encode_query(q: &str) -> String {
-    let mut out = String::with_capacity(q.len() * 3);
-    for b in q.bytes() {
-        match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => out.push(b as char),
-            b' ' => out.push('+'),
-            _ => out.push_str(&format!("%{b:02X}")),
-        }
-    }
-    out
 }
 
 // ---------------------------------------------------------------- session

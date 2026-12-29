@@ -1,0 +1,51 @@
+name: Android
+
+on:
+  push:
+    branches: [main, android]
+    paths: ["android/**", "src/shared.rs", "src/shield.rs", "src/ui/page.js", ".github/workflows/android.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Update Rust
+        run: |
+          rustup update stable && rustup default stable
+          rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+      - name: Rust half
+        run: android/build-core.sh
+      - name: App
+        working-directory: android
+        run: |
+          export JAVA_HOME=$JAVA_HOME_17_X64
+          ./gradlew --no-daemon --console=plain assemblePreview lintPreview
+          cp app/build/outputs/apk/preview/app-preview.apk ../jumpbox-android-test.apk
+          ls -l ../jumpbox-android-test.apk
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: jumpbox-android-test
+          path: jumpbox-android-test.apk
+          if-no-files-found: error
+      - name: Use it in an emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          sudo apt-get install -y -qq ffmpeg imagemagick > /dev/null
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+          image="system-images;android-36;google_apis;x86_64"
+          yes | sdkmanager --install emulator "$image" > /dev/null
+          echo no | avdmanager create avd -n phone -k "$image" -d pixel_6
+          emulator -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 > /tmp/emulator.log 2>&1 &
+          timeout 400 adb wait-for-device shell 'while [ -z "$(getprop sys.boot_completed)" ]; do sleep 1; done'
+          sleep 10
+          python3 -u android/test/drive.py jumpbox-android-test.apk
