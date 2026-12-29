@@ -53,6 +53,12 @@ class Screens(private val app: MainActivity) {
                     .onFailure { Toast.makeText(app, "Update Android System WebView from your app store", Toast.LENGTH_LONG).show() }
             }.apply { background = ui.press(ui.round(p.surface, 14)) }, ui.lp(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = ui.dp(8); bottomMargin = ui.dp(8) })
         }
+        app.updates.describe()?.takeIf { app.updates.state != Updates.State.CHECKING }?.let { (title, sub) ->
+            body.addView(ui.item(ui.drawable(R.drawable.i_download, p.accent), title) { app.updates.tap() }.apply {
+                if (sub.isNotEmpty()) (getChildAt(1) as LinearLayout).addView(ui.text(sub, 12.5, p.muted, lines = 0))
+                background = ui.press(ui.round(p.surface, 14))
+            }, ui.lp(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = ui.dp(8); bottomMargin = ui.dp(8) })
+        }
         val n = app.blockedTotal()
         if (n > 0) body.addView(ui.text("%,d ads and trackers blocked".format(n), 13.5, p.muted).apply { gravity = Gravity.CENTER }, ui.lp(MATCH_PARENT, WRAP_CONTENT))
         val shown = store.bookmarks.take(12)
@@ -409,9 +415,26 @@ class Screens(private val app: MainActivity) {
         body.addView(ui.item(null, "Clear browsing data") { clearData() })
 
         body.addView(ui.heading("ABOUT"))
-        body.addView(ui.note("Jumpbox ${BuildConfig.VERSION_NAME} for Android\nPages are drawn by Android System WebView ${WebView.getCurrentWebViewPackage()?.versionName.orEmpty()}.\nThis version doesn't update itself yet."))
+        body.addView(ui.note("Jumpbox ${BuildConfig.VERSION_NAME} for Android\nPages are drawn by Android System WebView ${WebView.getCurrentWebViewPackage()?.versionName.orEmpty()}."))
+        if (app.updates.supported) {
+            body.addView(ui.toggle("Check for updates", "Every 12 hours. Nothing is installed without asking.", store.updateCheck) { store.updateCheck = it })
+            updateRow = ui.column().also { body.addView(it) }
+            refreshUpdate()
+        }
         body.addView(ui.item(null, "Source code", "github.com/Jumpy224/Jumpbox") { open("https://github.com/Jumpy224/Jumpbox") })
         app.openOverlay(screen("Settings", ScrollView(app).apply { addView(body) }))
+    }
+
+    private var updateRow: LinearLayout? = null
+
+    /** Keep the line in Settings up to date while a check or download runs. */
+    fun refreshUpdate() {
+        val row = updateRow ?: return
+        val (title, sub) = app.updates.describe() ?: Pair("Check now", if (app.updates.state == Updates.State.CURRENT) "You have the newest version" else "")
+        row.removeAllViews()
+        row.addView(ui.item(null, title) { app.updates.tap() }.apply {
+            if (sub.isNotEmpty()) (getChildAt(0) as LinearLayout).addView(ui.text(sub, 12.5, p.muted, lines = 0))
+        })
     }
 
     private fun customSearch() {

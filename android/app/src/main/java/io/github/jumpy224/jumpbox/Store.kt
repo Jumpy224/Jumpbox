@@ -31,6 +31,10 @@ class Store(context: Context) {
     var restoreTabs by Flag("restore_tabs", true)
     /** Sites with ads allowed, one per line. */
     var allow by Text("allow", "")
+    var updateCheck by Flag("update_check", true)
+    var lastUpdateCheck: Long
+        get() = prefs.getLong("last_update_check", 0)
+        set(v) = prefs.edit().putLong("last_update_check", v).apply()
     var blockedTotal: Long
         get() = prefs.getLong("blocked_total", 0)
         set(v) = prefs.edit().putLong("blocked_total", v).apply()

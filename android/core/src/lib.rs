@@ -3,6 +3,8 @@
 
 #![allow(dead_code)] // shared files carry a few desktop-only functions
 
+#[path = "../../../src/release.rs"]
+pub mod release;
 #[path = "../../../src/shared.rs"]
 pub mod shared;
 #[path = "../../../src/shield.rs"]
@@ -19,7 +21,7 @@ use jni::JNIEnv;
 use shield::Shield;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::PathBuf;
-use std::sync::{mpsc, OnceLock, RwLock};
+use std::sync::{mpsc, Mutex, OnceLock, RwLock};
 use std::time::Duration;
 
 struct Core {
@@ -189,6 +191,39 @@ export!(Java_io_github_jumpy224_jumpbox_Core_resolve(env, input: JString<'l>, en
 export!(Java_io_github_jumpy224_jumpbox_Core_pageScript(env) -> jstring {
     let js = include_str!("../../../src/ui/page.js").replace("__JUMPBOX_KEYS__", r#"{"reserved":[],"soft":[],"reportFailed":false}"#);
     give(&env, &js)
+});
+
+/// The update that passed its checks. Kept here so the app can only ever download that one.
+static UPDATE: Mutex<Option<release::Manifest>> = Mutex::new(None);
+
+// "+1.2.3" when there's an update, "" when there isn't, otherwise what went wrong. Slow.
+export!(Java_io_github_jumpy224_jumpbox_Core_checkUpdate(env, current: JString<'l>) -> jstring {
+    let current = text(&mut env, &current);
+    let found = catch_unwind(|| release::check(&current)).unwrap_or(Err("the check failed".into()));
+    let say = match &found {
+        Ok(Some(m)) => format!("+{}", m.version),
+        Ok(None) => String::new(),
+        Err(e) => e.clone(),
+    };
+    *UPDATE.lock().unwrap_or_else(|e| e.into_inner()) = found.unwrap_or_default();
+    give(&env, &say)
+});
+
+// Download that update to `path`. Returns "" or what went wrong. Slow.
+export!(Java_io_github_jumpy224_jumpbox_Core_downloadUpdate(env, path: JString<'l>) -> jstring {
+    let path = text(&mut env, &path);
+    let m = UPDATE.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let done = m.ok_or("there's no update to download".to_string()).and_then(|m| {
+        catch_unwind(|| release::download(&m)).unwrap_or(Err("the download failed".into()))
+    });
+    let say = done.and_then(|data| std::fs::write(&path, data).map_err(|e| format!("couldn't save the update ({e})"))).err();
+    give(&env, &say.unwrap_or_default())
+});
+
+// Only true in the copy the automated tests build, which gets updates from a local server.
+export!(Java_io_github_jumpy224_jumpbox_Core_testUpdates(env) -> jboolean {
+    let _ = &mut env;
+    release::TEST_SERVER.is_some() as jboolean
 });
 
 #[cfg(test)]

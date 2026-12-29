@@ -12,4 +12,9 @@ tools=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)
 "$tools/zipalign" -P 16 -f 4 "$1" "$tmp/aligned.apk"
 "$tools/apksigner" sign --ks "$tmp/key.p12" --ks-type PKCS12 --ks-key-alias jumpbox \
   --ks-pass env:KEY_PASS --key-pass env:KEY_PASS --v4-signing-enabled false --out "$2" "$tmp/aligned.apk"
-"$tools/apksigner" verify --print-certs "$2" | grep -E "DN|SHA-256"
+certs=$("$tools/apksigner" verify --print-certs "$2" | grep -E "certificate (DN|SHA-256)")
+echo "$certs"
+# Phones only take an update signed with the key they already know.
+if [ -n "${EXPECTED_CERT:-}" ] && ! grep -q "$EXPECTED_CERT" <<< "$certs"; then
+  rm -f "$2"; echo "That isn't the key Jumpbox has been released with."; exit 1
+fi

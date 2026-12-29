@@ -49,6 +49,7 @@ class MainActivity : Activity() {
     lateinit var ui: Ui
     lateinit var web: Web
     lateinit var downloads: Downloads
+    lateinit var updates: Updates
     private lateinit var screens: Screens
 
     val tabs = ArrayList<Tab>()
@@ -98,6 +99,8 @@ class MainActivity : Activity() {
         configureBlocker()
         web = Web(this)
         downloads = Downloads(this)
+        updates = Updates(this)
+        current = this
         screens = Screens(this)
         worker.execute {
             Core.load()
@@ -653,6 +656,7 @@ class MainActivity : Activity() {
 
     @Deprecated("Fine without AndroidX")
     override fun onActivityResult(request: Int, result: Int, data: Intent?) {
+        if (request == Updates.PERMISSION_SCREEN && packageManager.canRequestPackageInstalls()) updates.install()
         if (request == PICK_FILE) {
             val many = data?.clipData
             val uris = when {
@@ -728,6 +732,32 @@ class MainActivity : Activity() {
 
     fun share(url: String) = startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, url), null))
 
+    override fun onResume() {
+        super.onResume()
+        updates.checkIfDue()
+    }
+
+    fun updateChanged() {
+        screens.refreshUpdate()
+        if (cover.visibility != View.VISIBLE && active?.isHome == true && active?.error == null) {
+            content.removeAllViews()
+            layoutContent()
+        }
+    }
+
+    /** Android wants a one-time yes, on its own screen, before an app may install updates. */
+    fun askToInstallUpdates() {
+        android.app.AlertDialog.Builder(this)
+            .setTitle("Let Jumpbox update itself")
+            .setMessage("On the next screen, turn on \"Allow from this source\", then come back. Android still asks before each update.")
+            .setPositiveButton("Continue") { _, _ ->
+                @Suppress("DEPRECATION")
+                runCatching { startActivityForResult(Updates.permissionScreen(this), Updates.PERMISSION_SCREEN) }
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
     override fun onStop() {
         super.onStop()
         main.removeCallbacks(save)
@@ -743,10 +773,15 @@ class MainActivity : Activity() {
         tabs.forEach { sleep(it) }
         web.endPrivate()
         worker.shutdown()
+        if (current === this) current = null
         super.onDestroy()
     }
 
-    private companion object {
-        const val PICK_FILE = 1
+    companion object {
+        private const val PICK_FILE = 1
+        /** The one screen there is, for the installer's answers. */
+        @android.annotation.SuppressLint("StaticFieldLeak") // cleared in onDestroy
+        var current: MainActivity? = null
+            private set
     }
 }

@@ -22,4 +22,9 @@ object Core {
     @JvmStatic external fun status(): String
     @JvmStatic external fun resolve(input: String, engine: String, custom: String): String
     @JvmStatic external fun pageScript(): String
+    /** "+1.2.3" when there's an update, "" when there isn't, otherwise what went wrong. Slow. */
+    @JvmStatic external fun checkUpdate(current: String): String
+    /** Download the update that was found. "" when it's saved and genuine. Slow. */
+    @JvmStatic external fun downloadUpdate(path: String): String
+    @JvmStatic external fun testUpdates(): Boolean
 }

@@ -23,6 +23,7 @@ mod isolate;
 mod pages;
 mod palette;
 mod recon;
+mod release;
 mod shared;
 mod shield;
 mod storage;

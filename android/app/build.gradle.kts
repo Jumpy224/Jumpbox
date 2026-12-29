@@ -5,7 +5,8 @@ plugins {
 
 // One version number for every platform: the one in Cargo.toml.
 val jumpbox = Regex("(?m)^version = \"(\\d+)\\.(\\d+)\\.(\\d+)\"")
-    .find(rootDir.resolve("../Cargo.toml").readText())!!.groupValues.drop(1).map { it.toInt() }
+    .find(providers.gradleProperty("jumpboxVersion").orNull?.let { "version = \"$it\"" } // the updater's test
+        ?: rootDir.resolve("../Cargo.toml").readText())!!.groupValues.drop(1).map { it.toInt() }
 
 android {
     namespace = "io.github.jumpy224.jumpbox"
@@ -29,6 +30,7 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     buildFeatures { buildConfig = true }
+    providers.gradleProperty("jumpboxLibs").orNull?.let { sourceSets.getByName("main").jniLibs.setSrcDirs(listOf(it)) }
     // The release build, but signed with a throwaway key and installed next to the real app.
     buildTypes.create("preview") {
         initWith(buildTypes.getByName("release"))

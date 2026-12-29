@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Uses the app in an emulator like a person would, against a local test site.
 
-    drive.py <apk>      (an emulator must be running; exits 1 if a check fails)
+    drive.py <apk> <folder from update-files.sh>      (an emulator must be running; exits 1 if a check fails)
 
 Small screenshots go into the output as base64 so a run can be looked at afterwards.
 """
@@ -274,6 +274,86 @@ def bottom_bar(style):
     back()
 
 
+def updating(folder):
+    """An old copy finds a newer release, refuses fakes, then installs the real one."""
+    serve = {"tamper": None}
+
+    class Releases(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            name = self.path.strip("/")
+            if name not in ("update.json", "update.json.minisig", "jumpbox-android.apk"):
+                return self.send_error(404)
+            body = open(f"{folder}/{name}", "rb").read()
+            if serve["tamper"] == name:
+                body = body.replace(b"99.0.0", b"99.0.1") if name == "update.json" else body[:-1] + b"!"
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *a):
+            pass
+
+    threading.Thread(target=http.server.ThreadingHTTPServer(("0.0.0.0", 8098), Releases).serve_forever, daemon=True).start()
+    version = lambda: "".join(re.findall(r"versionName=(\S+)", sh(f"dumpsys package {PKG}"))[:1])
+
+    def settings_end():
+        tap("Menu")
+        tap("Settings")
+        for _ in range(3):
+            sh("input swipe 500 1500 500 400 300")
+        time.sleep(1)
+
+    adb("uninstall", PKG)
+    print(adb("install", "-t", f"{folder}/0.0.1.apk").strip(), version())
+    serve["tamper"] = "update.json"
+    sh(f"am start -W -n {PKG}/io.github.jumpy224.jumpbox.MainActivity")
+    time.sleep(5)
+    check("a forged release isn't offered", not visible("is available"))
+    go(SITE + "/kept", 3)
+    tap("Menu")
+    tap("Add bookmark")
+    settings_end()
+    tap("Check now", wait=4)
+    shot("update-forged")
+    check("and says why when asked", visible("isn't signed by the Jumpbox release key"))
+    serve["tamper"] = "jumpbox-android.apk"
+    tap("The update didn't work", wait=4)
+    check("a genuine release is offered", visible("Jumpbox 99.0.0 is available"))
+    sh(f"appops set {PKG} REQUEST_INSTALL_PACKAGES allow")
+    tap("Jumpbox 99.0.0 is available", wait=8)
+    check("a changed download is refused", visible("doesn't match the signed release") and version() == "0.0.1", version())
+    serve["tamper"] = None
+    sh(f"appops set {PKG} REQUEST_INSTALL_PACKAGES deny")
+    tap("The update didn't work", wait=2)
+    shot("update-permission")
+    check("it explains the permission it needs", visible("Let Jumpbox update itself"))
+    tap("Cancel")
+    sh(f"appops set {PKG} REQUEST_INSTALL_PACKAGES allow")
+    back()
+    tap("Menu")
+    tap("New tab", wait=2)
+    shot("update-home")
+    tap("The update didn't work", wait=10)
+    shot("update-ask")
+    check("Android asks before installing", version() == "0.0.1" and any(visible(w, True) for w in ("Update", "UPDATE", "Install", "INSTALL")))
+    for w in ("Update", "UPDATE", "Install", "INSTALL"):
+        if visible(w, True):
+            tap(w, wait=15)
+            break
+    check("the update installs", version() == "99.0.0", version())
+    sh(f"am start -W -n {PKG}/io.github.jumpy224.jumpbox.MainActivity")
+    time.sleep(5)
+    tap("Menu")
+    tap("Bookmarks")
+    check("and keeps bookmarks", visible("kept title"))
+    back()
+    settings_end()
+    shot("update-done")
+    tap("Check now", wait=4)
+    check("then it's up to date", visible("You have the newest version"))
+
+
 def main():
     threading.Thread(target=http.server.ThreadingHTTPServer(("0.0.0.0", 8099), Site).serve_forever, daemon=True).start()
     secure = http.server.ThreadingHTTPServer(("0.0.0.0", 8443), Secure)
@@ -478,6 +558,8 @@ def main():
     time.sleep(3)
     shot("landscape")
     sh("settings put system user_rotation 0")
+
+    updating(sys.argv[2])
 
     crash = adb("logcat", "-d", "-b", "crash")
     check("no crashes", PKG not in crash, crash[-3000:])

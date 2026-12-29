@@ -21,9 +21,11 @@ interface, draws pages with Android System WebView, and shares the ad blocker, t
 the address rules with the desktop version (`android/core` compiles them from `src/`).
 
 It has tabs, private tabs with separate cookies, ad blocking, bookmarks, history, downloads, find
-in page, desktop sites and dark/light themes, and can be your default browser. It doesn't have tab
-groups, the testing tools or self-updating yet, websites can't use the camera, microphone or
+in page, desktop sites, dark/light themes and signed self-updates, and can be your default browser. It doesn't have tab
+groups or the testing tools yet, websites can't use the camera, microphone or
 location, and ads sent over websockets aren't blocked.
+
+Install it from `jumpbox-android.apk` on the releases page.
 
 Building it needs the Android SDK and NDK:
 
@@ -223,6 +225,7 @@ src/
   isolate.rs   security levels, isolated sessions, proxy switch (+ tests)
   update.rs    signed updates from GitHub releases (+ tests)
   shared.rs    what the Android version shares (with shield.rs)
+  release.rs   what counts as a genuine release (+ tests), shared with Android
   recon.rs     recon panel: analysis and report (+ tests)
   storage.rs   settings / session / bookmarks / history / downloads persistence
   pages.rs     jumpbox:// internal pages and URL helpers

@@ -21,6 +21,7 @@ jobs:
         id: version
         env:
           SIGNING_KEY: ${{ secrets.JUMPBOX_SIGNING_KEY }}
+          ANDROID_KEY: ${{ secrets.ANDROID_SIGNING_KEY }}
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           [ "$GITHUB_REF" = refs/heads/main ] || { echo "Releases are made from main"; exit 1; }
@@ -29,6 +30,7 @@ jobs:
             echo "v$version is already released. Raise the version in Cargo.toml first."; exit 1
           fi
           grep -q '^RW' assets/update.pub || { echo "assets/update.pub has no key"; exit 1; }
+          [ -n "$ANDROID_KEY" ] || { echo "The ANDROID_SIGNING_KEY secret is missing"; exit 1; }
           [ -n "$SIGNING_KEY" ] || { echo "The JUMPBOX_SIGNING_KEY secret is missing"; exit 1; }
           sudo apt-get update -qq && sudo apt-get install -y -qq minisign > /dev/null
           echo test > signing-test && tools/sign.sh signing-test test
@@ -38,8 +40,14 @@ jobs:
     needs: check
     uses: ./.github/workflows/build.yml
 
+  android:
+    needs: check
+    uses: ./.github/workflows/android.yml
+    secrets:
+      ANDROID_SIGNING_KEY: ${{ secrets.ANDROID_SIGNING_KEY }}
+
   publish:
-    needs: [check, build]
+    needs: [check, build, android]
     env:
       VERSION: ${{ needs.check.outputs.version }}
     runs-on: ubuntu-24.04
@@ -49,6 +57,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
+          # Not the test builds.
+          pattern: "{jumpbox-linux-x86_64,jumpbox-windows-x86_64,jumpbox-android}"
           path: dist
           merge-multiple: true
       - name: Sign
@@ -59,6 +69,7 @@ jobs:
           python3 tools/make_manifest.py "$VERSION" dist
           tools/sign.sh dist/update.json "Jumpbox $VERSION"
           cat dist/update.json
+          ls -l dist
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}

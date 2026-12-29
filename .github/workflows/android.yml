@@ -3,14 +3,18 @@ name: Android
 on:
   push:
     branches: [main, android]
-    paths: ["android/**", "src/shared.rs", "src/shield.rs", "src/ui/page.js", ".github/workflows/android.yml"]
+    paths: ["android/**", "src/shared.rs", "src/release.rs", "assets/update.pub", "src/shield.rs", "src/ui/page.js", ".github/workflows/android.yml"]
   workflow_dispatch:
+  workflow_call:
+    secrets:
+      ANDROID_SIGNING_KEY:
+        required: true
 
 permissions:
   contents: read
 
 concurrency:
-  group: android-${{ github.ref }}
+  group: android-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -33,6 +37,7 @@ jobs:
           ./gradlew --no-daemon --console=plain assemblePreview assembleRelease lintPreview
           cp app/build/outputs/apk/preview/app-preview.apk ../jumpbox-android-test.apk
           cp app/build/outputs/apk/release/app-release-unsigned.apk ../jumpbox-android-unsigned.apk
+          if unzip -p ../jumpbox-android-unsigned.apk lib/x86_64/libjumpbox.so | grep -q "10\.0\.2\.2"; then echo "Test settings in the real app"; exit 1; fi
           ls -l ../*.apk
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -43,6 +48,18 @@ jobs:
         with:
           name: unsigned
           path: jumpbox-android-unsigned.apk
+          if-no-files-found: error
+          retention-days: 7
+      # Last, so none of this can end up in the app itself.
+      - name: Files for trying the updater
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq minisign > /dev/null
+          export JAVA_HOME=$JAVA_HOME_17_X64
+          android/test/update-files.sh update-files
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: update-files
+          path: update-files
           if-no-files-found: error
           retention-days: 7
 
@@ -58,6 +75,10 @@ jobs:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: jumpbox-android-test
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: update-files
+          path: update-files
       - name: Start an emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
@@ -74,7 +95,7 @@ jobs:
           nohup emulator -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 > /tmp/emulator.log 2>&1 &
           timeout 300 adb wait-for-device shell 'while [ -z "$(getprop sys.boot_completed)" ]; do sleep 1; done' || { tail -40 /tmp/emulator.log; exit 1; }
       - name: Use the app
-        run: sleep 15 && python3 -u android/test/drive.py jumpbox-android-test.apk
+        run: sleep 15 && python3 -u android/test/drive.py jumpbox-android-test.apk update-files
 
   # On its own, so nothing that's downloaded for the build ever runs next to the key.
   sign:
@@ -97,7 +118,7 @@ jobs:
           if [ -z "$ANDROID_SIGNING_KEY" ]; then
             echo "::notice::The ANDROID_SIGNING_KEY secret isn't set, so there's no installable release build."; exit 0
           fi
-          android/sign.sh jumpbox-android-unsigned.apk jumpbox-android.apk
+          EXPECTED_CERT=$(cat android/release-cert.txt) android/sign.sh jumpbox-android-unsigned.apk jumpbox-android.apk
           echo "signed=yes" >> "$GITHUB_OUTPUT"
       - if: steps.sign.outputs.signed == 'yes'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4

@@ -3,6 +3,7 @@
 #   rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
 set -euo pipefail
 cd "$(dirname "$0")/core"
+out=${OUT:-../app/src/main/jniLibs}
 bin=$(echo "${ANDROID_NDK_HOME:?set this to the NDK folder}"/toolchains/llvm/prebuilt/*/bin)
 build() { # <rust target> <clang name> <folder in the APK>
   local env=${1//-/_}
@@ -11,8 +12,8 @@ build() { # <rust target> <clang name> <folder in the APK>
   # Newer phones use 16 KB memory pages.
   export "CARGO_TARGET_${env^^}_RUSTFLAGS=-C link-arg=-Wl,-z,max-page-size=16384"
   cargo build --release --locked --target "$1"
-  mkdir -p "../app/src/main/jniLibs/$3"
-  cp "target/$1/release/libjumpbox.so" "../app/src/main/jniLibs/$3/"
+  mkdir -p "$out/$3"
+  cp "target/$1/release/libjumpbox.so" "$out/$3/"
 }
 for abi in ${ABIS:-arm64-v8a armeabi-v7a x86_64}; do
   case $abi in
