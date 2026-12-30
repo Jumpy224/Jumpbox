@@ -7,7 +7,7 @@ say() { printf 'full=%s\nphones=%s\nparts=%s\n' "$1" "$2" "$3"; }
 # Has this exact commit been through every phone and part, in a run where everything passed?
 passed() {
   local run names want ok
-  for run in $(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/android.yml/runs?head_sha=$GITHUB_SHA&status=success" -q '.workflow_runs[].id'); do
+  for run in $(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/android.yml/runs?head_sha=$GITHUB_SHA" -q '.workflow_runs[]|select(.conclusion=="success").id'); do
     names=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?per_page=100" -q '.jobs[]|select(.conclusion=="success").name')
     ok=yes
     for want in "test ("{28,29,36}", "{1,2,3}")"; do
