@@ -48,7 +48,7 @@ class Site(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             return
         elif url.path in ("/m", "/m2", "/www", "/www2"):
-            body = f"<title>at {url.path}</title><h1>at {url.path}</h1><script>fetch('/report?host='+location.hostname+'&page={url.path}')</script><p><a href='/www2' style='font-size:90px;display:block'>Go on</a></p>".encode()
+            body = f"<title>at {url.path}</title><h1>at {url.path}</h1><script>fetch('/report?host='+location.hostname+'&page={url.path}')</script>".encode()
         elif url.path in ("/sticky", "/fresh"):
             # Like many sites: a different page for phones, chosen by the browser's name.
             # /sticky also says "nothing changed" whenever asked, whoever is asking.
@@ -414,7 +414,7 @@ def main():
         tap("Desktop site", wait=5)
         check("a site can send computers to another address", last("/www").get("host") == "localhost", str(reports))
         if go_on:
-            tap("Go on", wait=3)
+            go("localhost:8099/www2", 4)
         reports.clear()
         tap("Menu")
         tap("Desktop site", wait=5)
