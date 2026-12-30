@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Uses the app in an emulator like a person would, against a local test site.
 
-    drive.py <apk> <folder from update-files.sh>      (an emulator must be running; exits 1 if a check fails)
+    drive.py <apk> <folder from update-files.sh>
+    drive.py <apk> --quick      (an emulator must be running; exits 1 if a check fails)
 
 Small screenshots go into the output as base64 so a run can be looked at afterwards.
 """
@@ -18,6 +19,7 @@ import xml.etree.ElementTree as ET
 
 PKG = "io.github.jumpy224.jumpbox.test"
 SITE = "http://10.0.2.2:8099"
+QUICK = "--quick" in sys.argv  # the everyday checks only: see .github/workflows/android.yml
 reports, requests, failed, agents, hints = [], [], [], [], []
 
 PAGE = """<!doctype html><meta name=viewport content="width=device-width"><title>%s</title>
@@ -27,7 +29,7 @@ PAGE = """<!doctype html><meta name=viewport content="width=device-width"><title
 <script src="https://securepubads.g.doubleclick.net/tag/js/gpt.js" onerror="ad='blocked'" onload="ad='loaded'"></script>
 <script>const seen=document.cookie;document.cookie='seen=1;max-age=9999;path=/';
 setTimeout(()=>fetch('/report?'+new URLSearchParams({page:location.pathname,ad:window.ad||'?',cookie:seen,
-dark:matchMedia('(prefers-color-scheme: dark)').matches,agent:navigator.userAgent,popup:!!window.opener,box:document.getElementById('box').offsetHeight})),1200)</script>"""
+dark:matchMedia('(prefers-color-scheme: dark)').matches,agent:navigator.userAgent,popup:!!window.opener,box:document.getElementById('box').offsetHeight})),500)</script>"""
 
 
 class Site(http.server.BaseHTTPRequestHandler):
@@ -64,7 +66,7 @@ class Site(http.server.BaseHTTPRequestHandler):
             body = (("<meta name=viewport content='width=device-width'>" if mobile else "")
                     + f"<title>{kind_}</title><h1>{kind_} version</h1><div style='width:{300 if mobile else 1100}px'>x</div><script>setTimeout(()=>"
                     + "fetch('/report?'+new URLSearchParams({page:location.pathname,kind:document.title,"
-                    + "width:innerWidth,scale:visualViewport.scale})),1500)</script>").encode()
+                    + "width:innerWidth,scale:visualViewport.scale})),800)</script>").encode()
         elif url.path == "/auth" and not self.headers.get("Authorization"):
             self.send_response(401)
             self.send_header("WWW-Authenticate", 'Basic realm="x"')
@@ -128,7 +130,7 @@ def find(label, exact=True):
             return ((b[0] + b[2]) // 2, (b[1] + b[3]) // 2)
 
 
-def tap(label, exact=True, wait=1.5, long=False):
+def tap(label, exact=True, wait=.7, long=False):
     at = None
     for _ in range(5):
         at = find(label, exact)
@@ -149,6 +151,22 @@ def visible(label, exact=False):
     return find(label, exact) is not None
 
 
+def sees(label, exact=False, within=10):
+    """Wait for something to show up, and no longer than it takes."""
+    end = time.time() + within
+    while True:
+        if find(label, exact):
+            return True
+        if time.time() > end:
+            return False
+
+
+def until(done, within=15):
+    end = time.time() + within
+    while not done() and time.time() < end:
+        time.sleep(.1)
+
+
 def go(address, wait=4):
     tap("Address bar", wait=1)
     for _ in range(3):
@@ -159,11 +177,15 @@ def go(address, wait=4):
         # Slow emulators sometimes repeat a key.
         print("   typed", typed, "instead of", address)
         sh("input keyevent MOVE_END; input keyevent " + " ".join(["DEL"] * (len(typed) + 2)))
+    before = len(reports)
     sh("input keyevent ENTER")
-    time.sleep(wait)
+    if wait and address.startswith(SITE + "/") and not address.endswith("/auth"):
+        until(lambda: len(reports) > before)
+    else:
+        time.sleep(wait)
 
 
-def back(wait=1.5):
+def back(wait=.7):
     sh("input keyevent BACK")
     time.sleep(wait)
 
@@ -264,13 +286,13 @@ def bottom_bar(style):
         time.sleep(4)
     height = int(re.findall(r"x(\d+)", sh("wm size"))[-1])
     density = int(re.findall(r"(\d+)", sh("wm density"))[-1])
-    bar = (24 if style == "gestural" else 48) * density // 160
+    bar = (24 if style == "gestural" or QUICK else 48) * density // 160
     tap("Menu")
     shot(f"menu-{style or 'default'}")
     ends = [b[3] for t, _, b in nodes() if t == "Settings"]
     check(f"the menu clears the navigation bar ({style or 'default'})", ends and ends[0] <= height - bar, f"{ends} of {height}, bar {bar}")
     tap("Settings")
-    check("and Settings opens from it", visible("Search engine"))
+    check("and Settings opens from it", sees("Search engine"))
     back()
 
 
@@ -316,13 +338,13 @@ def updating(folder):
     settings_end()
     tap("Check now", wait=4)
     shot("update-forged")
-    check("and says why when asked", visible("isn't signed by the Jumpbox release key"))
+    check("and says why when asked", sees("isn't signed by the Jumpbox release key"))
     serve["tamper"] = "jumpbox-android.apk"
     tap("The update didn't work", wait=4)
-    check("a genuine release is offered", visible("Jumpbox 99.0.0 is available"))
+    check("a genuine release is offered", sees("Jumpbox 99.0.0 is available"))
     sh(f"appops set {PKG} REQUEST_INSTALL_PACKAGES allow")
     tap("Jumpbox 99.0.0 is available", wait=8)
-    check("a changed download is refused", visible("doesn't match the signed release") and version() == "0.0.1", version())
+    check("a changed download is refused", sees("doesn't match the signed release") and version() == "0.0.1", version())
     serve["tamper"] = None
     # Newer Android closes the app whenever this permission changes, so start it again each time.
     start = f"am start -W -n {PKG}/io.github.jumpy224.jumpbox.MainActivity"
@@ -332,10 +354,10 @@ def updating(folder):
     tap("Check now", wait=4)
     tap("Jumpbox 99.0.0 is available", wait=2)
     shot("update-permission")
-    check("it explains the permission it needs", visible("Let Jumpbox update itself"))
+    check("it explains the permission it needs", sees("Let Jumpbox update itself"))
     tap("Continue", wait=3)
     shot("update-allow")
-    check("and opens the right screen", visible("Allow from this source"))
+    check("and opens the right screen", sees("Allow from this source"))
     sh(f"appops set {PKG} REQUEST_INSTALL_PACKAGES allow; sleep 2; {start}")
     time.sleep(12)
     check("then carries on by itself", not visible("Tap to update"))
@@ -350,12 +372,12 @@ def updating(folder):
     time.sleep(5)
     tap("Menu")
     tap("Bookmarks")
-    check("and keeps bookmarks", visible("kept title"))
+    check("and keeps bookmarks", sees("kept title"))
     back()
     settings_end()
     shot("update-done")
     tap("Check now", wait=4)
-    check("then it's up to date", visible("You have the newest version"))
+    check("then it's up to date", sees("You have the newest version"))
 
 
 def main():
@@ -375,7 +397,7 @@ def main():
     print(sh(f"am start -W -n {PKG}/io.github.jumpy224.jumpbox.MainActivity"))
     time.sleep(4)
     shot("start")
-    check("starts on the start page", visible("Search or enter address"))
+    check("starts on the start page", sees("Search or enter address"))
     old = visible("WebView is out of date")  # the Android 10 emulator has one from 2019
     print("   outdated WebView:", old)
 
@@ -386,28 +408,29 @@ def main():
     check("the ad script is blocked", r.get("ad") == "blocked", str(r))
     check("websites are told it's dark", old or r.get("dark") == "true", str(r))
     check("looks like a normal browser", "; wv" not in r.get("agent", "; wv") and "Version/" not in r.get("agent", ""), r.get("agent", ""))
-    check("http is marked not secure", visible("Not secure"))
+    check("http is marked not secure", sees("Not secure"))
 
     tap("Second page", wait=3)
     check("links open", "/second" in requests)
     back(3)
-    check("back returns", visible("first", True) or visible("Second page"))
+    check("back returns", sees("first", True) or sees("Second page"))
 
     tap("New window link", wait=4)
     check("a new-window link opens a tab", "/popup" in requests)
     tap("Tabs", wait=2)
     shot("tabs")
-    check("both tabs are listed", visible("popup title") and visible("first title"))
+    check("both tabs are listed", sees("popup title") and sees("first title"))
     tap("Close popup title", wait=2)
     check("a tab closes", not visible("popup title"))
     tap("New tab", wait=2)
 
     flash("opening a page in a new tab", lambda: go("10.0.2.2:8099/slow", 1), 12)
     flash("opening a new tab", lambda: (tap("Menu", wait=.7), tap("New tab", wait=1)), 12)
-    desktop_site("/fresh", 6)
-    desktop_site("/sticky", 2)
+    desktop_site("/fresh", 1 if QUICK else 3)
+    if not QUICK:
+        desktop_site("/sticky", 1)
     adb("reverse", "tcp:8099", "tcp:8099")  # a second name for the test site
-    for go_on in (False, True):
+    for go_on in ((True,) if QUICK else (False, True)):
         go(SITE + "/m", 4)
         reports.clear()
         tap("Menu")
@@ -426,7 +449,7 @@ def main():
     check("left-over ad boxes are hidden", old or last("/bare").get("box") == "0", str(last("/bare")))
     tap("Ad blocker")
     shot("shield")
-    check("the shield counts blocks", visible("1 request blocked"))
+    check("the shield counts blocks", sees("1 request blocked"))
     tap("Block ads on 10.0.2.2", wait=4)
     check("ads can be allowed on one site", last("/bare").get("ad") != "blocked", str(last("/bare")))
     tap("Ad blocker")
@@ -438,19 +461,19 @@ def main():
     tap("Add bookmark")
     tap("Menu")
     tap("Bookmarks")
-    check("bookmarks are kept", visible("bare title"))
+    check("bookmarks are kept", sees("bare title"))
     back()
     tap("Menu")
     tap("History")
     shot("history")
-    check("history is kept", visible("second title"))
+    check("history is kept", sees("second title"))
     back()
     tap("Menu")
     tap("Find in page")
     sh("input text page")
     time.sleep(1.5)
     shot("find")
-    check("find in page counts matches", visible("1/1"))
+    check("find in page counts matches", sees("1/1"))
     back()
     if visible("Close find"):
         back()
@@ -474,13 +497,13 @@ def main():
     tap("Open in new tab", wait=4)
     check("long-pressing a link opens it in a tab", requests.count("/second") > 1)
     back(2)
-    check("back closes it again", visible("Mail link"))
+    check("back closes it again", sees("Mail link"))
     tap("Mail link", wait=2)
-    check("app links ask first", visible("Open another app?"))
+    check("app links ask first", sees("Open another app?"))
     tap("Cancel")
     tap("Download link", wait=3)
     shot("download")
-    check("downloads ask first", visible("file.bin?"))
+    check("downloads ask first", sees("file.bin?"))
     tap("Download", wait=3)
     if visible("Allow", True) or visible("ALLOW", True):  # Android 9 asks before saving
         tap("ALLOW" if visible("ALLOW", True) else "Allow", wait=3)
@@ -488,21 +511,21 @@ def main():
     tap("Menu")
     tap("Downloads")
     shot("downloads")
-    check("the file is downloaded", visible("file.bin") and "file.bin" in sh("ls /sdcard/Download"), sh("ls /sdcard/Download"))
+    check("the file is downloaded", sees("file.bin") and "file.bin" in sh("ls /sdcard/Download"), sh("ls /sdcard/Download"))
     back()
 
     go("nothing-here.invalid", 5)
     shot("error")
-    check("a missing site shows an error", visible("Page didn't load"))
+    check("a missing site shows an error", sees("Page didn't load"))
     back(3)
     check("back leaves the error", not visible("Page didn't load"))
     go("https://10.0.2.2:8443", 6)
     shot("cert")
-    check("a self-signed certificate is explained", visible("Connection isn't private"))
+    check("a self-signed certificate is explained", sees("Connection isn't private"))
     tap("Continue until", exact=False, wait=5)
     shot("cert2")
-    check("and can be accepted on your own network", visible("over https"))
-    check("without a padlock", visible("Not secure"))
+    check("and can be accepted on your own network", sees("over https"))
+    check("without a padlock", sees("Not secure"))
     if hints and hints[-1][0]:
         phone = hints[-1]
         tap("Menu")
@@ -512,7 +535,7 @@ def main():
         tap("Desktop site", wait=5)
         check("and change back", hints[-1][0] == "?1", str(hints[-1]))
     go(SITE + "/auth", 3)
-    check("servers can ask for a password", visible("Sign in to 10.0.2.2"))
+    check("servers can ask for a password", sees("Sign in to 10.0.2.2"))
     tap("Cancel")
 
     sh(f"am start -a android.intent.action.VIEW -d {SITE}/external -n {PKG}/io.github.jumpy224.jumpbox.MainActivity")
@@ -520,12 +543,12 @@ def main():
     check("links from other apps open", "/external" in requests)
     sh(f"am start -a android.intent.action.VIEW -d file:///data/data/{PKG}/files/tabs.json -n {PKG}/io.github.jumpy224.jumpbox.MainActivity")
     time.sleep(2)
-    check("other apps can't open files with it", visible("10.0.2.2"))
+    check("other apps can't open files with it", sees("10.0.2.2"))
 
     tap("Menu")
     tap("Settings")
     shot("settings")
-    check("settings open", visible("Search engine"))
+    check("settings open", sees("Search engine"))
     for _ in range(2):
         sh("input swipe 500 1500 500 500 300")
     time.sleep(1)
@@ -541,11 +564,11 @@ def main():
     shot("light")
     tap("Tabs", wait=2)
     shot("light-tabs")
-    check("tabs survive a theme change", visible("external title"))
+    check("tabs survive a theme change", sees("external title"))
     back()
     sh(f"am start -W -n {PKG}/io.github.jumpy224.jumpbox.MainActivity")
 
-    if old:
+    if QUICK or old:
         bottom_bar("")
     else:
         bottom_bar("threebutton")
@@ -563,7 +586,8 @@ def main():
     shot("landscape")
     sh("settings put system user_rotation 0")
 
-    updating(sys.argv[2])
+    if not QUICK:
+        updating(sys.argv[2])
 
     crash = adb("logcat", "-d", "-b", "crash")
     check("no crashes", PKG not in crash, crash[-3000:])

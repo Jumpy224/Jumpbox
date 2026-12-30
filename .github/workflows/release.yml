@@ -43,6 +43,11 @@ jobs:
   android:
     needs: check
     uses: ./.github/workflows/android.yml
+    permissions:
+      contents: read
+      actions: read
+    with:
+      release: true
     secrets:
       ANDROID_SIGNING_KEY: ${{ secrets.ANDROID_SIGNING_KEY }}
 

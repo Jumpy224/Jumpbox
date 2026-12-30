@@ -1,11 +1,20 @@
 name: Android
 
+# Small changes:   one phone and the everyday checks, about 8 minutes.
+# Everything else: three phones, the updater and lint. That's when the version in Cargo.toml is
+#                  raised, when it's started by hand, and in a release, unless this exact commit
+#                  has already passed.
+
 on:
   push:
     branches: [main, android]
-    paths: ["android/**", "src/shared.rs", "src/release.rs", "assets/update.pub", "src/shield.rs", "src/ui/page.js", ".github/workflows/android.yml"]
+    paths: ["android/**", "Cargo.toml", "src/shared.rs", "src/release.rs", "assets/update.pub", "src/shield.rs", "src/ui/page.js", ".github/workflows/android.yml"]
   workflow_dispatch:
   workflow_call:
+    inputs:
+      release:
+        type: boolean
+        default: false
     secrets:
       ANDROID_SIGNING_KEY:
         required: true
@@ -18,7 +27,30 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  plan:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      full: ${{ steps.plan.outputs.full }}
+      phones: ${{ steps.plan.outputs.phones }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE: ${{ inputs.release }}
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: .github/plan-android.sh >> "$GITHUB_OUTPUT"
+
   build:
+    needs: plan
+    env:
+      FULL: ${{ needs.plan.outputs.full }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -29,13 +61,17 @@ jobs:
       - name: Test the Rust half
         run: cargo test --locked --manifest-path android/core/Cargo.toml
       - name: Rust half
-        run: android/build-core.sh
+        run: |
+          [ "$FULL" = yes ] || export ABIS=x86_64 # what the emulator needs
+          android/build-core.sh
       - name: App
         working-directory: android
         run: |
           export JAVA_HOME=$JAVA_HOME_17_X64
-          ./gradlew --no-daemon --console=plain assemblePreview assembleRelease lintPreview
+          if [ "$FULL" = yes ]; then tasks="assemblePreview assembleRelease lintPreview"; else tasks=assemblePreview; fi
+          ./gradlew --no-daemon --console=plain $tasks
           cp app/build/outputs/apk/preview/app-preview.apk ../jumpbox-android-test.apk
+          [ "$FULL" = yes ] || exit 0
           cp app/build/outputs/apk/release/app-release-unsigned.apk ../jumpbox-android-unsigned.apk
           if unzip -p ../jumpbox-android-unsigned.apk lib/x86_64/libjumpbox.so | grep -q "10\.0\.2\.2"; then echo "Test settings in the real app"; exit 1; fi
           ls -l ../*.apk
@@ -44,7 +80,8 @@ jobs:
           name: jumpbox-android-test
           path: jumpbox-android-test.apk
           if-no-files-found: error
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - if: env.FULL == 'yes'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: unsigned
           path: jumpbox-android-unsigned.apk
@@ -52,11 +89,13 @@ jobs:
           retention-days: 7
       # Last, so none of this can end up in the app itself.
       - name: Files for trying the updater
+        if: env.FULL == 'yes'
         run: |
           sudo apt-get update -qq && sudo apt-get install -y -qq minisign > /dev/null
           export JAVA_HOME=$JAVA_HOME_17_X64
           android/test/update-files.sh update-files
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - if: env.FULL == 'yes'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: update-files
           path: update-files
@@ -64,22 +103,29 @@ jobs:
           retention-days: 7
 
   test:
-    needs: build
+    needs: [plan, build]
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        android: [28, 29, 36] # the oldest supported, the first with today's storage rules, the newest
+        # 28: the oldest supported. 29: the first with today's storage rules. 36: the newest.
+        # "passed": this commit has already been through all of them.
+        android: ${{ fromJSON(needs.plan.outputs.phones) }}
     steps:
+      - if: matrix.android == 'passed'
+        run: echo "This commit already passed on every phone. Not testing it again."
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - if: matrix.android != 'passed'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: jumpbox-android-test
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - if: matrix.android != 'passed' && needs.plan.outputs.full == 'yes'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: update-files
           path: update-files
       - name: Start an emulator
+        if: matrix.android != 'passed'
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
@@ -95,11 +141,13 @@ jobs:
           nohup emulator -avd phone -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 > /tmp/emulator.log 2>&1 &
           timeout 300 adb wait-for-device shell 'while [ -z "$(getprop sys.boot_completed)" ]; do sleep 1; done' || { tail -40 /tmp/emulator.log; exit 1; }
       - name: Use the app
-        run: sleep 15 && python3 -u android/test/drive.py jumpbox-android-test.apk update-files
+        if: matrix.android != 'passed'
+        run: sleep 10 && python3 -u android/test/drive.py jumpbox-android-test.apk ${{ needs.plan.outputs.full == 'yes' && 'update-files' || '--quick' }}
 
   # On its own, so nothing that's downloaded for the build ever runs next to the key.
   sign:
-    needs: test
+    needs: [plan, test]
+    if: needs.plan.outputs.full == 'yes'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
