@@ -1,7 +1,7 @@
 name: Android
 
-# Small changes:   one phone and the everyday checks, about 8 minutes.
-# Everything else: three phones, the updater and lint. That's when the version in Cargo.toml is
+# Small changes:   one Android version and the everyday checks.
+# Everything else: three Android versions, the updater and lint. That's when the version in Cargo.toml is
 #                  raised, when it's started by hand, and in a release, unless this exact commit
 #                  has already passed.
 
@@ -35,6 +35,7 @@ jobs:
     outputs:
       full: ${{ steps.plan.outputs.full }}
       phones: ${{ steps.plan.outputs.phones }}
+      parts: ${{ steps.plan.outputs.parts }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -111,6 +112,7 @@ jobs:
         # 28: the oldest supported. 29: the first with today's storage rules. 36: the newest.
         # "passed": this commit has already been through all of them.
         android: ${{ fromJSON(needs.plan.outputs.phones) }}
+        part: ${{ fromJSON(needs.plan.outputs.parts) }}
     steps:
       - if: matrix.android == 'passed'
         run: echo "This commit already passed on every phone. Not testing it again."
@@ -142,7 +144,7 @@ jobs:
           timeout 300 adb wait-for-device shell 'while [ -z "$(getprop sys.boot_completed)" ]; do sleep 1; done' || { tail -40 /tmp/emulator.log; exit 1; }
       - name: Use the app
         if: matrix.android != 'passed'
-        run: sleep 10 && python3 -u android/test/drive.py jumpbox-android-test.apk ${{ needs.plan.outputs.full == 'yes' && 'update-files' || '--quick' }}
+        run: sleep 10 && python3 -u android/test/drive.py jumpbox-android-test.apk ${{ needs.plan.outputs.full == 'yes' && 'update-files' || '--quick' }} --part=${{ matrix.part }}
 
   # On its own, so nothing that's downloaded for the build ever runs next to the key.
   sign:

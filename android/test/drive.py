@@ -2,7 +2,7 @@
 """Uses the app in an emulator like a person would, against a local test site.
 
     drive.py <apk> <folder from update-files.sh>
-    drive.py <apk> --quick      (an emulator must be running; exits 1 if a check fails)
+    drive.py <apk> --quick --part=1      (an emulator must be running; exits 1 if a check fails)
 
 Small screenshots go into the output as base64 so a run can be looked at afterwards.
 """
@@ -19,8 +19,9 @@ import xml.etree.ElementTree as ET
 
 PKG = "io.github.jumpy224.jumpbox.test"
 SITE = "http://10.0.2.2:8099"
+PART = next((a[7:] for a in sys.argv if a.startswith("--part=")), "all")  # to share the work between phones
 QUICK = "--quick" in sys.argv  # the everyday checks only: see .github/workflows/android.yml
-reports, requests, failed, agents, hints = [], [], [], [], []
+reports, requests, failed, agents, hints, missed = [], [], [], [], [], []
 
 PAGE = """<!doctype html><meta name=viewport content="width=device-width"><title>%s</title>
 <style>%s</style><h1>%s</h1><p><a id=a href="/second">Second page</a></p>
@@ -141,6 +142,12 @@ def tap(label, exact=True, wait=.7, long=False):
         check(f"'{label}' is on screen", False)
         print("   on screen:", [t or d for t, d, _ in nodes() if t or d][:60])
         shot("missing")
+        missed.append(label)
+        if len(missed) == 3:
+            # Lost: the rest would only fail too. Say what Android was doing.
+            print(sh("logcat -d -s ActivityTaskManager ActivityManager AndroidRuntime DEBUG | tail -60"))
+            print("giving up: 3 things weren't where they should be")
+            sys.exit(1)
         return False
     sh(f"input swipe {at[0]} {at[1]} {at[0]} {at[1]} 900" if long else f"input tap {at[0]} {at[1]}")
     time.sleep(wait)
@@ -168,21 +175,20 @@ def until(done, within=15):
 
 
 def go(address, wait=4):
-    tap("Address bar", wait=1)
+    reports_back = wait and address.startswith(SITE + "/") and not address.endswith("/auth")
     for _ in range(3):
+        tap("Address bar", wait=.8)
         sh("input text '" + address.replace(" ", "%s") + "'")
-        typed = next((t for t, d, _ in nodes() if d == "Edit address"), address)
-        if typed == address:
-            break
-        # Slow emulators sometimes repeat a key.
-        print("   typed", typed, "instead of", address)
-        sh("input keyevent MOVE_END; input keyevent " + " ".join(["DEL"] * (len(typed) + 2)))
-    before = len(reports)
-    sh("input keyevent ENTER")
-    if wait and address.startswith(SITE + "/") and not address.endswith("/auth"):
-        until(lambda: len(reports) > before)
-    else:
-        time.sleep(wait)
+        before = len(reports)
+        sh("input keyevent ENTER")
+        if not reports_back:
+            time.sleep(wait)
+            return
+        until(lambda: len(reports) > before, 10)
+        # Slow emulators sometimes repeat a key, and then this isn't where we wanted to go.
+        if len(reports) > before or address[len(SITE):] in requests or visible("Private tabs need"):
+            return
+        print("   never got to", address)
 
 
 def back(wait=.7):
@@ -260,7 +266,7 @@ def desktop_site(path, rounds):
         return wait()
 
     reports.clear()
-    go(SITE + path, 0)
+    go(SITE + path)
     first = wait()
     results = []
     for _ in range(rounds):
@@ -380,27 +386,15 @@ def updating(folder):
     check("then it's up to date", sees("You have the newest version"))
 
 
-def main():
-    threading.Thread(target=http.server.ThreadingHTTPServer(("0.0.0.0", 8099), Site).serve_forever, daemon=True).start()
-    secure = http.server.ThreadingHTTPServer(("0.0.0.0", 8443), Secure)
-    subprocess.run("openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj /CN=10.0.2.2 -addext subjectAltName=IP:10.0.2.2 -keyout /tmp/k.pem -out /tmp/c.pem", shell=True, check=True, capture_output=True)
-    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    tls.load_cert_chain("/tmp/c.pem", "/tmp/k.pem")
-    secure.socket = tls.wrap_socket(secure.socket, server_side=True, do_handshake_on_connect=False)
-    threading.Thread(target=secure.serve_forever, daemon=True).start()
-    sh("settings put global window_animation_scale 0; settings put secure show_ime_with_hard_keyboard 0")
-    print("Android", sh("getprop ro.build.version.release").strip())
-    sh("cmd uimode night no")  # the phone is light; Jumpbox should be dark anyway
-    print(adb("install", "-r", "-t", sys.argv[1]).strip())
-    adb("logcat", "-c")
-    start = time.time()
-    print(sh(f"am start -W -n {PKG}/io.github.jumpy224.jumpbox.MainActivity"))
-    time.sleep(4)
-    shot("start")
-    check("starts on the start page", sees("Search or enter address"))
-    old = visible("WebView is out of date")  # the Android 10 emulator has one from 2019
-    print("   outdated WebView:", old)
+def ready():
+    """A phone that has only just started still brings its home screen forward by itself."""
+    until(lambda: sh("getprop gsm.operator.numeric").strip(" ,\n") != "", 60)
+    until(lambda: "launcher" in sh("dumpsys window | grep mCurrentFocus").lower(), 30)
+    time.sleep(5)
 
+
+def browsing(old):
+    """Part 1: pages, tabs, ad blocking, desktop sites, bookmarks."""
     go(SITE + "/")
     shot("page")
     r = last("/")
@@ -477,9 +471,13 @@ def main():
     back()
     if visible("Close find"):
         back()
-
-    # Private: no cookies from the normal tabs, nothing left behind.
+    go(SITE + "/bare")
     check("normal tabs keep cookies", "seen=1" in last("/bare").get("cookie", ""))
+
+
+def everything_else(old):
+    """Part 2: private tabs, links, downloads, errors, settings, restarts."""
+    # Private: no cookies from the normal tabs, nothing left behind.
     tap("Menu")
     tap("New private tab", wait=2)
     go(SITE + "/private1")
@@ -586,7 +584,34 @@ def main():
     shot("landscape")
     sh("settings put system user_rotation 0")
 
-    if not QUICK:
+
+def main():
+    ready()
+    threading.Thread(target=http.server.ThreadingHTTPServer(("0.0.0.0", 8099), Site).serve_forever, daemon=True).start()
+    secure = http.server.ThreadingHTTPServer(("0.0.0.0", 8443), Secure)
+    subprocess.run("openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj /CN=10.0.2.2 -addext subjectAltName=IP:10.0.2.2 -keyout /tmp/k.pem -out /tmp/c.pem", shell=True, check=True, capture_output=True)
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.load_cert_chain("/tmp/c.pem", "/tmp/k.pem")
+    secure.socket = tls.wrap_socket(secure.socket, server_side=True, do_handshake_on_connect=False)
+    threading.Thread(target=secure.serve_forever, daemon=True).start()
+    sh("settings put global window_animation_scale 0; settings put secure show_ime_with_hard_keyboard 0")
+    print("Android", sh("getprop ro.build.version.release").strip())
+    sh("cmd uimode night no")  # the phone is light; Jumpbox should be dark anyway
+    print(adb("install", "-r", "-t", sys.argv[1]).strip())
+    adb("logcat", "-c")
+    start = time.time()
+    print(sh(f"am start -W -n {PKG}/io.github.jumpy224.jumpbox.MainActivity"))
+    time.sleep(4)
+    shot("start")
+    check("starts on the start page", sees("Search or enter address"))
+    old = visible("WebView is out of date")  # the Android 10 emulator has one from 2019
+    print("   outdated WebView:", old)
+
+    if PART in ("1", "all"):
+        browsing(old)
+    if PART in ("2", "all"):
+        everything_else(old)
+    if PART in ("3", "all") and not QUICK:
         updating(sys.argv[2])
 
     crash = adb("logcat", "-d", "-b", "crash")
