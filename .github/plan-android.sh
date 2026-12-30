@@ -4,17 +4,21 @@ set -euo pipefail
 all='["28","29","36"]'
 say() { printf 'full=%s\nphones=%s\nparts=%s\n' "$1" "$2" "$3"; }
 
-# Has this exact commit been through every phone and part, in a run where everything passed?
+# Everything that ends up in the Android app or decides how it's tested, except the version number.
+code=(android src/shared.rs src/shield.rs src/release.rs src/ui/page.js assets/update.pub tools/make_manifest.py .github/workflows/android.yml)
+
+# Has the same code been through every phone and part, in a run where everything passed?
 passed() {
-  local run names want ok
-  for run in $(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/android.yml/runs?head_sha=$GITHUB_SHA" -q '.workflow_runs[]|select(.conclusion=="success").id'); do
+  local run sha names want ok
+  while read -r run sha; do
+    git merge-base --is-ancestor "$sha" HEAD 2>/dev/null && git diff --quiet "$sha" HEAD -- "${code[@]}" || continue
     names=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run/jobs?per_page=100" -q '.jobs[]|select(.conclusion=="success").name')
     ok=yes
     for want in "test ("{28,29,36}", "{1,2,3}")"; do
       grep -qxF "$want" <<< "$names" || ok=no
     done
-    [ $ok = no ] || return 0
-  done
+    if [ $ok = yes ]; then echo "Already tested in run $run" >&2; return 0; fi
+  done < <(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/android.yml/runs?per_page=50" -q '.workflow_runs[]|select(.conclusion=="success")|"\(.id) \(.head_sha)"')
   return 1
 }
 

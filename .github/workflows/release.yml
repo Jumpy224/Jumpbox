@@ -1,9 +1,18 @@
 name: Release
 
-# Actions -> Release -> Run workflow: builds, signs and publishes the version in Cargo.toml.
+# Linux, Windows and Android together.
 on:
   workflow_dispatch:
+    inputs:
+      size:
+        description: "How to raise the version: small is 0.7.0 to 0.7.1, big is 0.7.1 to 0.8.0"
+        type: choice
+        options: [small, big]
+      rehearse:
+        description: "Rehearsal: build, test and sign everything, but publish nothing"
+        type: boolean
 
+# One release at a time, whichever button it was.
 concurrency:
   group: release
 
@@ -11,77 +20,15 @@ permissions:
   contents: read
 
 jobs:
-  check:
-    runs-on: ubuntu-24.04
-    outputs:
-      version: ${{ steps.version.outputs.version }}
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - name: This version is new, and the release key is set up
-        id: version
-        env:
-          SIGNING_KEY: ${{ secrets.JUMPBOX_SIGNING_KEY }}
-          ANDROID_KEY: ${{ secrets.ANDROID_SIGNING_KEY }}
-        run: |
-          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-          [ "$GITHUB_REF" = refs/heads/main ] || { echo "Releases are made from main"; exit 1; }
-          echo "$version" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "Bad version: $version"; exit 1; }
-          if git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null; then
-            echo "v$version is already released. Raise the version in Cargo.toml first."; exit 1
-          fi
-          grep -q '^RW' assets/update.pub || { echo "assets/update.pub has no key"; exit 1; }
-          [ -n "$ANDROID_KEY" ] || { echo "The ANDROID_SIGNING_KEY secret is missing"; exit 1; }
-          [ -n "$SIGNING_KEY" ] || { echo "The JUMPBOX_SIGNING_KEY secret is missing"; exit 1; }
-          sudo apt-get update -qq && sudo apt-get install -y -qq minisign > /dev/null
-          echo test > signing-test && tools/sign.sh signing-test test
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-
-  build:
-    needs: check
-    uses: ./.github/workflows/build.yml
-
-  android:
-    needs: check
-    uses: ./.github/workflows/android.yml
-    permissions:
-      contents: read
-      actions: read
-    with:
-      release: true
-    secrets:
-      ANDROID_SIGNING_KEY: ${{ secrets.ANDROID_SIGNING_KEY }}
-
-  publish:
-    needs: [check, build, android]
-    env:
-      VERSION: ${{ needs.check.outputs.version }}
-    runs-on: ubuntu-24.04
+  release:
+    uses: ./.github/workflows/publish.yml
     permissions:
       contents: write
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: jumpbox-linux-x86_64
-          path: dist
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: jumpbox-windows-x86_64
-          path: dist
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: jumpbox-android
-          path: dist
-      - name: Sign
-        env:
-          SIGNING_KEY: ${{ secrets.JUMPBOX_SIGNING_KEY }}
-        run: |
-          sudo apt-get update && sudo apt-get install -y minisign
-          python3 tools/make_manifest.py "$VERSION" dist
-          tools/sign.sh dist/update.json "Jumpbox $VERSION"
-          cat dist/update.json
-          ls -l dist
-      - name: Publish
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release create "v$VERSION" dist/* --target "$GITHUB_SHA" --title "Jumpbox $VERSION" --generate-notes
+      actions: read
+    with:
+      what: all
+      size: ${{ inputs.size }}
+      rehearse: ${{ inputs.rehearse }}
+    secrets:
+      JUMPBOX_SIGNING_KEY: ${{ secrets.JUMPBOX_SIGNING_KEY }}
+      ANDROID_SIGNING_KEY: ${{ secrets.ANDROID_SIGNING_KEY }}

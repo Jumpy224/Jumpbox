@@ -309,11 +309,11 @@ def updating(folder):
     class Releases(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
             name = self.path.strip("/")
-            if name not in ("update.json", "update.json.minisig", "jumpbox-android.apk"):
+            if name not in ("update-android.json", "update-android.json.minisig", "jumpbox-android.apk"):
                 return self.send_error(404)
             body = open(f"{folder}/{name}", "rb").read()
             if serve["tamper"] == name:
-                body = body.replace(b"99.0.0", b"99.0.1") if name == "update.json" else body[:-1] + b"!"
+                body = body.replace(b"99.0.0", b"99.0.1") if name == "update-android.json" else body[:-1] + b"!"
             self.send_response(200)
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
@@ -334,7 +334,7 @@ def updating(folder):
 
     adb("uninstall", PKG)
     print(adb("install", "-t", f"{folder}/0.0.1.apk").strip(), version())
-    serve["tamper"] = "update.json"
+    serve["tamper"] = "update-android.json"
     sh(f"am start -W -n {PKG}/io.github.jumpy224.jumpbox.MainActivity")
     time.sleep(5)
     check("a forged release isn't offered", not visible("is available"))

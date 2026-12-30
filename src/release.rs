@@ -1,8 +1,10 @@
 //! What counts as a genuine Jumpbox release. Shared by every platform's updater.
 //!
-//! Every release carries `update.json`, which names the version and the size and SHA-256 of
-//! each platform's program, and `update.json.minisig`, a signature over it. Jumpbox trusts
-//! only what that signature covers:
+//! Desktop and Android can be released separately, so each has its own file: `update-desktop.json`
+//! and `update-android.json`. It names the version and the size and SHA-256 of each program, and a
+//! `.minisig` next to it is a signature over it. Every release carries both, the one that didn't
+//! change copied from the release before. (`update.json` is the same thing for 0.7.0 and older,
+//! which expect one version for everything.) Jumpbox trusts only what the signature covers:
 //!
 //! 1. The signature must match the public key built into this copy (`assets/update.pub`).
 //! 2. The version must be newer than this one, so an old signed release can't be replayed.
@@ -26,6 +28,8 @@ const PLATFORM: &str = if cfg!(windows) {
 } else {
     "linux-x86_64"
 };
+
+const MANIFEST: &str = if cfg!(target_os = "android") { "update-android.json" } else { "update-desktop.json" };
 
 // Compile-time only, for testing the updater against a local server. There is deliberately no
 // way to change where updates come from, or who signs them, in a program that's already built.
@@ -106,8 +110,8 @@ pub fn check(current: &str) -> Result<Option<Manifest>, String> {
     let key = public_key().ok_or("updates aren't set up in this build")?;
     let base = TEST_SERVER.map_or(format!("{REPO}/releases/latest/download"), str::to_string);
     let t = Duration::from_secs(60);
-    let json = fetch(&format!("{base}/update.json"), MAX_MANIFEST, t)?;
-    let sig = fetch(&format!("{base}/update.json.minisig"), MAX_MANIFEST, t)?;
+    let json = fetch(&format!("{base}/{MANIFEST}"), MAX_MANIFEST, t)?;
+    let sig = fetch(&format!("{base}/{MANIFEST}.minisig"), MAX_MANIFEST, t)?;
     read_manifest(&json, &String::from_utf8_lossy(&sig), &key, current)
 }
 

@@ -1,0 +1,142 @@
+name: (used by the release workflows)
+
+# Not started by hand: Release, Release desktop and Release Android all end up here.
+on:
+  workflow_call:
+    inputs:
+      what: # all, desktop or android
+        type: string
+        required: true
+      size:
+        type: string
+        required: true
+      rehearse:
+        type: boolean
+        required: true
+    secrets:
+      JUMPBOX_SIGNING_KEY:
+        required: true
+      ANDROID_SIGNING_KEY:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write # to raise the version
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      commit: ${{ steps.version.outputs.commit }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - name: Everything a release needs is there
+        env:
+          WHAT: ${{ inputs.what }}
+          GH_TOKEN: ${{ github.token }}
+          SIGNING_KEY: ${{ secrets.JUMPBOX_SIGNING_KEY }}
+          ANDROID_KEY: ${{ secrets.ANDROID_SIGNING_KEY }}
+        run: |
+          [ "$GITHUB_REF" = refs/heads/main ] || { echo "Releases are made from main"; exit 1; }
+          grep -q '^RW' assets/update.pub || { echo "assets/update.pub has no key"; exit 1; }
+          [ -n "$SIGNING_KEY" ] || { echo "The JUMPBOX_SIGNING_KEY secret is missing"; exit 1; }
+          [ "$WHAT" = desktop ] || [ -n "$ANDROID_KEY" ] || { echo "The ANDROID_SIGNING_KEY secret is missing"; exit 1; }
+          sudo apt-get update -qq && sudo apt-get install -y -qq minisign > /dev/null
+          echo test > "$RUNNER_TEMP/signing-test" && tools/sign.sh "$RUNNER_TEMP/signing-test" test
+          case $WHAT in
+            desktop) tools/carry_manifests.sh "$RUNNER_TEMP" update-android.json update.json ;;
+            android) tools/carry_manifests.sh "$RUNNER_TEMP" update-desktop.json update.json ;;
+          esac
+      - name: Raise the version
+        id: version
+        env:
+          SIZE: ${{ inputs.size }}
+          REHEARSE: ${{ inputs.rehearse }}
+        run: |
+          version=$(python3 tools/next_version.py "$SIZE")
+          echo "Version $version"
+          if [ "$REHEARSE" = true ]; then
+            git checkout -q -- .
+          elif ! git diff --quiet; then
+            git -c user.name="$GITHUB_ACTOR" -c user.email="$GITHUB_ACTOR@users.noreply.github.com" commit -qam "Version $version"
+            git push -q origin HEAD:main
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+  desktop:
+    if: inputs.what != 'android'
+    needs: prepare
+    uses: ./.github/workflows/build.yml
+    with:
+      ref: ${{ needs.prepare.outputs.commit }}
+
+  android:
+    if: inputs.what != 'desktop'
+    needs: prepare
+    uses: ./.github/workflows/android.yml
+    permissions:
+      contents: read
+      actions: read
+    with:
+      release: true
+      ref: ${{ needs.prepare.outputs.commit }}
+    secrets:
+      ANDROID_SIGNING_KEY: ${{ secrets.ANDROID_SIGNING_KEY }}
+
+  publish:
+    needs: [prepare, desktop, android]
+    # What was asked for has to have succeeded. Only the other half may have been skipped.
+    if: >-
+      !cancelled() && needs.prepare.result == 'success'
+      && (needs.desktop.result == 'success' || (inputs.what == 'android' && needs.desktop.result == 'skipped'))
+      && (needs.android.result == 'success' || (inputs.what == 'desktop' && needs.android.result == 'skipped'))
+    env:
+      WHAT: ${{ inputs.what }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+      COMMIT: ${{ needs.prepare.outputs.commit }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ needs.prepare.outputs.commit }}
+      - if: inputs.what != 'android'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: jumpbox-linux-x86_64
+          path: dist
+      - if: inputs.what != 'android'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: jumpbox-windows-x86_64
+          path: dist
+      - if: inputs.what != 'desktop'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: jumpbox-android
+          path: dist
+      - name: Sign
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIGNING_KEY: ${{ secrets.JUMPBOX_SIGNING_KEY }}
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq minisign > /dev/null
+          python3 tools/make_manifest.py "$VERSION" dist "$WHAT"
+          for f in dist/update*.json; do tools/sign.sh "$f" "Jumpbox $VERSION"; done
+          case $WHAT in
+            desktop) tools/carry_manifests.sh dist update-android.json update.json ;;
+            android) tools/carry_manifests.sh dist update-desktop.json update.json ;;
+          esac
+          tail -n +1 dist/update*.json
+          ls -l dist
+      - name: Publish
+        if: ${{ !inputs.rehearse }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: tools/publish.sh

@@ -117,12 +117,19 @@ check now). When there is one, a button appears in the toolbar. Nothing is insta
 click it, and it takes effect after a restart. The replaced version is kept next to the new one:
 run `rollback.sh` on Linux, or swap in `Jumpbox-previous.exe` on Windows.
 
-Each release has an `update.json` with the size and SHA-256 of the programs, signed with
-[minisign](https://jedisct1.github.io/minisign/). Jumpbox refuses anything that isn't signed by
-the key built into it, isn't newer than itself, or doesn't match the signed hash.
+Each release has `update-desktop.json` and `update-android.json`, with the version, size and
+SHA-256 of the programs, signed with [minisign](https://jedisct1.github.io/minisign/). Jumpbox
+refuses anything that isn't signed by the key built into it, isn't newer than itself, or doesn't
+match the signed hash. (`update.json` is for 0.7.0 and older.)
 
-To publish a version: raise it in `Cargo.toml`, push to `main`, then on GitHub choose
-Actions → Release → Run workflow.
+To publish, go to Actions on GitHub, pick one and choose Run workflow:
+
+- **Release**: Linux, Windows and Android
+- **Release desktop**: Linux and Windows
+- **Release Android**: Android
+
+They share one version number and raise it themselves, so a platform can skip numbers. Tick
+"Rehearsal" to build, test and sign everything without publishing it.
 
 ## Performance notes
 

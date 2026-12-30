@@ -14,8 +14,6 @@ for v in 0.0.1 99.0.0; do
   cp app/build/outputs/apk/preview/app-preview.apk "$out/$v.apk"
 done
 cp "$out/99.0.0.apk" "$out/jumpbox-android.apk"
-# The other platforms aren't in this test, but the manifest names them.
-touch "$out/jumpbox-linux-x86_64" "$out/jumpbox-windows-x86_64.exe"
-python3 ../tools/make_manifest.py 99.0.0 "$out"
-minisign -S -s "$work/key" -m "$out/update.json" -t test
+python3 ../tools/make_manifest.py 99.0.0 "$out" android
+minisign -S -s "$work/key" -m "$out/update-android.json" -t test
 rm "$out/99.0.0.apk"
