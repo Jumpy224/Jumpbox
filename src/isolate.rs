@@ -7,7 +7,9 @@
 //!   isolated tabs use it, so everyday tabs never end up in the proxy's history.
 //! * Security level: a preset over the individual settings.
 //!
-//! The proxy and isolated sessions need WebKitGTK; on Windows they're hidden.
+//! On Windows a session is a browser process with its own profile folder, and WebView2 fixes the
+//! proxy when that process starts. So only isolated tabs can use it there, and switching it
+//! restarts them. The levels need WebKitGTK (HTTPS-only and the cookie policy).
 
 use crate::groups::COLORS;
 use crate::storage::Settings;
@@ -15,7 +17,8 @@ use crate::{App, Tab};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-pub const SUPPORTED: bool = cfg!(target_os = "linux");
+/// Security levels, HTTPS-only and sending every tab through the proxy.
+pub const FULL: bool = cfg!(target_os = "linux");
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(default)]
@@ -52,12 +55,16 @@ impl Settings {
 
     /// The proxy only runs while the testing tools are shown, so it can't be left on unseen.
     pub fn proxy_active(&self) -> bool {
-        SUPPORTED && self.proxy_on && self.testing_tools
+        self.proxy_on && self.testing_tools
+    }
+
+    /// Everyday tabs too, not only isolated ones.
+    pub fn proxy_everywhere(&self) -> bool {
+        FULL && self.proxy_all_tabs
     }
 
     /// Accept the proxy's own certificates? Only when the proxy is on this machine: then the
     /// unchecked hop never leaves the computer.
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub fn proxy_trusted(&self) -> bool {
         self.proxy_trust && is_loopback(&self.proxy_url)
     }
@@ -82,6 +89,23 @@ pub fn is_loopback(proxy: &str) -> bool {
     })
 }
 
+/// Setting these replaces wry's own arguments, so those come first.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn browser_args(s: &Settings) -> String {
+    let mut a = String::from("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required");
+    if s.proxy_active() {
+        // Clean by now, but nothing that ends up on a command line is taken on trust.
+        let to = clean_proxy(&s.proxy_url).unwrap_or_else(|| "http://127.0.0.1:9".into()).replacen("socks://", "socks5://", 1);
+        a += &format!(" --proxy-server={to} --proxy-bypass-list=<-loopback> --force-webrtc-ip-handling-policy=disable_non_proxied_udp");
+        if s.proxy_trusted() {
+            // Read by nobody but us: turning trust off has to start a new process, because
+            // WebView2 remembers which certificates were accepted.
+            a += " --jumpbox-trust-proxy";
+        }
+    }
+    a
+}
+
 /// WebKit rules that turn http:// into https:// before anything is sent. Local names and
 /// addresses are left alone (routers, homelab), as are hosts the user chose to allow.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -104,7 +128,7 @@ pub fn https_rules(allowed: &[String]) -> String {
 impl App {
     pub fn proxied(&self, t: &Tab) -> bool {
         let s = self.settings();
-        s.proxy_active() && (t.session.is_some() || s.proxy_all_tabs)
+        s.proxy_active() && (t.session.is_some() || s.proxy_everywhere())
     }
 
     pub fn session(&self, id: Option<u64>) -> Option<&Session> {
@@ -128,9 +152,6 @@ impl App {
 
     /// Open a tab in an isolated session (a new one if `session` is None).
     pub fn open_isolated(&mut self, url: &str, session: Option<u64>) {
-        if !SUPPORTED {
-            return;
-        }
         let id = session.filter(|_| self.session(session).is_some()).unwrap_or_else(|| self.new_session());
         self.open_in(url, true, false, None, Some(id));
     }
@@ -139,7 +160,6 @@ impl App {
         self.store.dir().join("sessions")
     }
 
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub fn session_dir(&self, id: u64) -> std::path::PathBuf {
         self.sessions_dir().join(id.to_string())
     }
@@ -150,18 +170,23 @@ impl App {
             self.sessions.iter().map(|s| s.id).filter(|id| !self.tabs.iter().any(|t| t.session == Some(*id))).collect();
         for id in gone {
             self.sessions.retain(|s| s.id != id);
-            #[cfg(target_os = "linux")]
+            self.temp_permissions.remove(&id.to_string());
             self.session_ctx.remove(&id);
-            let _ = std::fs::remove_dir_all(self.session_dir(id));
+            self.session_args.remove(&id);
+            if std::fs::remove_dir_all(self.session_dir(id)).is_err() {
+                // Windows: its browser process is still closing and holds the files.
+                self.sweep_due = cfg!(windows);
+            }
         }
     }
 
     /// At startup: delete data left by sessions that ended (or by a crash).
-    pub fn sweep_sessions(&self) {
+    pub fn sweep_sessions(&mut self) {
+        self.sweep_due = false;
         for e in std::fs::read_dir(self.sessions_dir()).into_iter().flatten().flatten() {
             let known = e.file_name().to_str().and_then(|n| n.parse().ok()).is_some_and(|id: u64| self.session(Some(id)).is_some());
             if !known {
-                let _ = std::fs::remove_dir_all(e.path());
+                self.sweep_due |= std::fs::remove_dir_all(e.path()).is_err() && cfg!(windows);
             }
         }
     }
@@ -189,7 +214,7 @@ impl App {
             let s = self.settings().clone();
             // Everyday tabs share one network session with the toolbar.
             if let Some(c) = &self.chrome {
-                lin::apply_proxy(c, s.proxy_active() && s.proxy_all_tabs, &s);
+                lin::apply_proxy(c, s.proxy_active() && s.proxy_everywhere(), &s);
             }
             let on: Vec<bool> = self.tabs.iter().map(|t| self.proxied(t)).collect();
             for (t, on) in self.tabs.iter().zip(on) {
@@ -200,8 +225,31 @@ impl App {
             }
             self.sync_blocking();
         }
+        #[cfg(windows)]
+        {
+            // Close every tab whose session started with other proxy settings. The one on
+            // screen comes back at once, the rest when they're selected.
+            let want = self.browser_args();
+            for t in self.tabs.iter_mut().filter(|t| t.webview.is_some()) {
+                let Some(s) = t.session else { continue };
+                if self.session_args.get(&s).is_some_and(|a| *a != want) {
+                    t.webview = None;
+                    t.suspended = false;
+                    self.asks.forget(t.id);
+                }
+            }
+            if self.active_tab().is_some_and(|t| t.webview.is_none()) {
+                self.activate(self.active);
+            }
+        }
         self.chrome_dirty = true;
         self.sidebar_dirty = true;
+    }
+
+    /// Windows: what an isolated session's browser process is started with.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn browser_args(&self) -> String {
+        browser_args(self.settings())
     }
 
     /// (Re)build the HTTPS-only rules; afterwards load `then` in its tab.
@@ -259,6 +307,23 @@ mod tests {
         s.set_level("basic");
         s.proxy_on = true;
         assert!(!s.proxy_active(), "a hidden proxy switch must not route traffic");
+    }
+
+    #[test]
+    fn windows_arguments() {
+        let mut s = Settings { proxy_on: true, ..Default::default() };
+        let on = browser_args(&s);
+        assert!(on.contains(" --proxy-server=http://127.0.0.1:8080 ") && on.contains("trust"));
+        s.proxy_url = "socks://10.0.0.5:9050".into();
+        assert!(browser_args(&s).contains("=socks5://10.0.0.5:9050 ") && !browser_args(&s).contains("trust"));
+        // Something that slipped past sanitize() must neither add a flag nor go direct.
+        for bad in ["http://x:1/ --no-sandbox", "x y", ""] {
+            s.proxy_url = bad.into();
+            let a = browser_args(&s);
+            assert!(!a.contains("sandbox") && a.contains("--proxy-server=http://127.0.0.1:9 "), "{a}");
+        }
+        s.proxy_on = false;
+        assert!(!browser_args(&s).contains("proxy"));
     }
 
     #[test]

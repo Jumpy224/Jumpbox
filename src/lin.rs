@@ -407,3 +407,178 @@ pub fn set_backdrop(css: &gtk::CssProvider, (r, g, b, _): wry::RGBA) {
     let rule = format!("window.jumpbox, window.jumpbox box, window.jumpbox layout, window.jumpbox layout > * {{ background: rgb({r},{g},{b}); }}");
     let _ = css.load_from_data(rule.as_bytes());
 }
+
+// ---------------------------------------------------------------- permissions
+
+/// Queue the page's requests to use the camera and so on. Kinds we don't ask about keep
+/// WebKit's own answer.
+pub fn watch_permissions(wv: &WebView, tab: u64, asks: crate::permissions::Asks) {
+    use crate::permissions::Kind;
+    use webkit2gtk::{
+        GeolocationPermissionRequest, NotificationPermissionRequest, PermissionRequestExt, UserMediaPermissionRequest,
+        UserMediaPermissionRequestExt,
+    };
+    wv.webview().connect_permission_request(move |v, request| {
+        let kinds = if let Some(m) = request.downcast_ref::<UserMediaPermissionRequest>() {
+            match (m.is_for_video_device(), m.is_for_audio_device()) {
+                (true, true) => vec![Kind::Camera, Kind::Microphone],
+                (true, false) => vec![Kind::Camera],
+                (false, true) => vec![Kind::Microphone],
+                (false, false) => vec![Kind::Screen],
+            }
+        } else if request.is::<GeolocationPermissionRequest>() {
+            vec![Kind::Location]
+        } else if request.is::<NotificationPermissionRequest>() {
+            vec![Kind::Notifications]
+        } else if request.type_().name() == "WebKitClipboardPermissionRequest" {
+            vec![Kind::Clipboard]
+        } else {
+            return false;
+        };
+        let request = request.clone();
+        // Iframes only get this far if the page handed them the permission, so name the page.
+        asks.add(tab, &v.uri().unwrap_or_default(), kinds, move |allow| if allow { request.allow() } else { request.deny() });
+        true
+    });
+}
+
+// ---------------------------------------------------------------- request log
+
+fn header_list(h: Option<soup::MessageHeaders>) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    if let Some(h) = h {
+        h.foreach(|n, v| {
+            if out.len() < 100 {
+                out.push((n.chars().take(100).collect(), v.chars().take(8000).collect()));
+            }
+        });
+    }
+    out
+}
+
+pub fn watch_requests(wv: &WebView, tab: u64, log: crate::requests::Shared) {
+    use crate::requests::Entry;
+    use webkit2gtk::WebResourceExt;
+    let entry = move |r: &webkit2gtk::URIRequest| Entry {
+        tab,
+        method: r.http_method().map(|m| m.to_string()).unwrap_or_else(|| "GET".into()),
+        url: r.uri().map(|u| u.to_string()).unwrap_or_default(),
+        request: header_list(r.http_headers()),
+        ..Default::default()
+    };
+    wv.webview().connect_resource_load_started(move |_, resource, request| {
+        if !log.borrow().recording {
+            return;
+        }
+        let first = entry(request);
+        if !first.url.starts_with("http") {
+            return;
+        }
+        let id = Rc::new(Cell::new(log.borrow_mut().add(first)));
+        let since = Rc::new(Cell::new(std::time::Instant::now()));
+        let took = |since: &Cell<std::time::Instant>| Some(since.get().elapsed().as_millis() as u64);
+        // Not connect_sent_request(): the response is NULL unless it's a redirect, which the
+        // binding doesn't allow for.
+        resource.connect_local("sent-request", false, {
+            let (log, id, since) = (log.clone(), id.clone(), since.clone());
+            move |args| {
+                let request = args.get(1).and_then(|v| v.get::<webkit2gtk::URIRequest>().ok())?;
+                let redirect = args.get(2).and_then(|v| v.get::<Option<webkit2gtk::URIResponse>>().ok()).flatten();
+                let Some(redirect) = redirect else {
+                    // By now the headers are complete.
+                    let now = entry(&request);
+                    log.borrow_mut().edit(id.get(), |e| {
+                        if !now.request.is_empty() {
+                            e.request = now.request;
+                        }
+                    });
+                    return None;
+                };
+                let (status, headers) = (redirect.status_code(), header_list(redirect.http_headers()));
+                let mut l = log.borrow_mut();
+                l.edit(id.get(), |e| {
+                    e.status = status;
+                    e.response = headers;
+                    e.ms = took(&since);
+                });
+                since.set(std::time::Instant::now());
+                id.set(l.add(entry(&request)));
+                None
+            }
+        });
+        resource.connect_finished({
+            let (log, id, since) = (log.clone(), id.clone(), since.clone());
+            move |r| {
+                let Some(resp) = r.response() else { return };
+                log.borrow_mut().edit(id.get(), |e| {
+                    e.status = resp.status_code();
+                    e.response = header_list(resp.http_headers());
+                    e.mime = resp.mime_type().map(|m| m.to_string()).unwrap_or_default();
+                    e.ms = took(&since);
+                });
+            }
+        });
+        resource.connect_failed({
+            let (log, id, since) = (log.clone(), id, since);
+            move |_, err| {
+                log.borrow_mut().edit(id.get(), |e| {
+                    e.error = err.message().chars().take(200).collect();
+                    e.ms = took(&since);
+                });
+            }
+        });
+    });
+}
+
+thread_local! {
+    static WATCHER: webkit2gtk::UserScript = webkit2gtk::UserScript::new(
+        include_str!("ui/watch.js"),
+        webkit2gtk::UserContentInjectedFrames::AllFrames,
+        webkit2gtk::UserScriptInjectionTime::Start,
+        &[],
+        &["jumpbox://*"],
+    );
+}
+
+/// WebKit doesn't show what was sent with a request, so while the log is open, pages pass it on.
+pub fn watch_page(wv: &WebView, on: bool) {
+    use webkit2gtk::UserContentManagerExt;
+    let view = wv.webview();
+    let Some(ucm) = view.user_content_manager() else { return };
+    WATCHER.with(|w| {
+        ucm.remove_script(w);
+        if on {
+            ucm.add_script(w);
+            if view.uri().is_some_and(|u| u.starts_with("http")) {
+                let _ = wv.evaluate_script(include_str!("ui/watch.js"));
+            }
+        }
+    });
+}
+
+/// WebKit reports a request before adding the user agent and cookies: put them back, so the
+/// copied command gets the same answer.
+pub fn complete_request(wv: &WebView, mut e: crate::requests::Entry, secrets: bool, done: impl FnOnce(crate::requests::Entry) + 'static) {
+    use webkit2gtk::{gio, SettingsExt};
+    let view = wv.webview();
+    let has = |e: &crate::requests::Entry, n: &str| e.request.iter().any(|(h, _)| h.eq_ignore_ascii_case(n));
+    if !has(&e, "user-agent") {
+        if let Some(ua) = WebViewExt::settings(&view).and_then(|s| s.user_agent()) {
+            e.request.push(("User-Agent".into(), ua.to_string()));
+        }
+    }
+    let jar = view.website_data_manager().and_then(|m| m.cookie_manager()).filter(|_| secrets && !has(&e, "cookie"));
+    let Some(jar) = jar else { return done(e) };
+    let url = e.url.clone();
+    jar.cookies(&url, None::<&gio::Cancellable>, move |res| {
+        let pairs: Vec<String> = res
+            .unwrap_or_default()
+            .into_iter()
+            .map(|mut c| format!("{}={}", c.name().unwrap_or_default(), c.value().unwrap_or_default()))
+            .collect();
+        if !pairs.is_empty() {
+            e.request.push(("Cookie".into(), pairs.join("; ")));
+        }
+        done(e);
+    });
+}

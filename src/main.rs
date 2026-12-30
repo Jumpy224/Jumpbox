@@ -16,15 +16,19 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod defaultbrowser;
+#[cfg(any(windows, test))]
+mod der;
 mod find;
 mod groups;
 mod instance;
 mod isolate;
 mod pages;
 mod palette;
+mod permissions;
 mod recon;
 mod recon_panel;
 mod release;
+mod requests;
 mod shared;
 mod shield;
 mod storage;
@@ -66,7 +70,10 @@ pub enum UserEvent {
     ChromeIpc(String),
     SidebarIpc(String),
     PaletteIpc(String),
-    #[cfg(target_os = "linux")]
+    /// Requests were logged since the panel last showed them.
+    RequestsDue,
+    /// A website's request to use the camera and so on arrived or went away.
+    Permission,
     Recon { tab: u64, data: Box<recon::Data> },
     Update(update::Event),
     #[cfg(target_os = "linux")]
@@ -140,8 +147,18 @@ struct App {
     palette: palette::Palette,
     sessions: Vec<isolate::Session>,
     last_session: u64,
-    #[cfg(target_os = "linux")]
     session_ctx: std::collections::HashMap<u64, WebContext>,
+    /// Windows: the arguments each session's browser process was started with.
+    session_args: std::collections::HashMap<u64, String>,
+    /// Windows: a session folder couldn't be deleted yet.
+    sweep_due: bool,
+    /// Windows: when to try again to open the tab on screen, and how often it has failed.
+    reopen: Option<(Instant, u32)>,
+    asks: permissions::Asks,
+    ask_shown: bool,
+    /// Answers given in private and isolated tabs.
+    temp_permissions: std::collections::HashMap<String, Vec<permissions::Rule>>,
+    log: requests::Shared,
     /// Hosts the user opened without encryption since startup (HTTPS-only).
     http_allowed: Vec<String>,
     find_open: bool,
@@ -329,6 +346,13 @@ fn os_open(target: &str) {
     let _ = std::process::Command::new("xdg-open").arg(target).spawn();
 }
 
+fn copy_text(text: &str) {
+    #[cfg(target_os = "linux")]
+    gtk::Clipboard::get(&gtk::gdk::SELECTION_CLIPBOARD).set_text(text);
+    #[cfg(windows)]
+    win::copy_text(text);
+}
+
 fn os_reveal(path: &str) {
     #[cfg(windows)]
     let _ = std::process::Command::new("explorer").arg(format!("/select,{path}")).spawn();
@@ -400,7 +424,8 @@ impl App {
         } else {
             let bar = if self.settings().show_bookmarks_bar { BOOKMARKS_H } else { 0.0 };
             let find = if self.find_open { find::FIND_H } else { 0.0 };
-            TOOLBAR_H + bar + find
+            let ask = if self.ask_shown { permissions::ASK_H } else { 0.0 };
+            TOOLBAR_H + bar + find + ask
         }
     }
 
@@ -524,6 +549,8 @@ impl App {
                 self.place(&wv, (0.0, 0.0, w, self.chrome_height()));
                 #[cfg(target_os = "linux")]
                 lin::use_lean_caches(&wv);
+                #[cfg(windows)]
+                win::forget_old_permissions(&wv);
                 self.chrome = Some(wv);
             }
             Err(e) => eprintln!("jumpbox: failed to create toolbar: {e}"),
@@ -595,14 +622,14 @@ impl App {
         let p_ipc = self.proxy.clone();
         let p_title = self.proxy.clone();
         let p_load = self.proxy.clone();
+        let load_asks = self.asks.clone();
+        let load_log = self.log.clone();
         let p_new = self.proxy.clone();
         let p_dl = self.proxy.clone();
         let p_dl_done = self.proxy.clone();
         let nav_shield = self.shield.clone();
 
-        #[cfg(target_os = "linux")]
         let session = self.tabs[idx].session;
-        #[cfg(target_os = "linux")]
         let proxied = self.proxied(&self.tabs[idx]);
         #[cfg(target_os = "linux")]
         let mut scratch;
@@ -619,8 +646,16 @@ impl App {
         } else {
             (self.should_register_protocol(private), &mut self.ctx)
         };
-        #[cfg(not(target_os = "linux"))]
-        let (reg, ctx) = (self.should_register_protocol(private), &mut self.ctx);
+        #[cfg(windows)]
+        let (reg, args) = (self.should_register_protocol(private), session.map(|_| self.browser_args()));
+        #[cfg(windows)]
+        let ctx = match session {
+            Some(s) => {
+                let dir = self.session_dir(s);
+                self.session_ctx.entry(s).or_insert_with(|| WebContext::new(Some(dir)))
+            }
+            None => &mut self.ctx,
+        };
         let b = make_builder(ctx, reg, private);
         // Linux loads the page further down, once the proxy and filters are in place.
         #[cfg(not(target_os = "linux"))]
@@ -640,6 +675,11 @@ impl App {
             })
             .with_on_page_load_handler(move |ev, url| {
                 let started = matches!(ev, PageLoadEvent::Started);
+                if started {
+                    // Here rather than later, so the new page's own requests aren't dropped.
+                    load_asks.forget(id);
+                    load_log.borrow_mut().new_page(id, &url);
+                }
                 let _ = p_load.send_event(UserEvent::PageLoad { tab: id, started, url });
             })
             .with_navigation_handler(move |url| {
@@ -668,8 +708,13 @@ impl App {
                 NewWindowResponse::Deny
             })
             .with_devtools(true)
-            .with_back_forward_navigation_gestures(true)
-            .with_clipboard(true);
+            // Not with_clipboard(true): that lets any website read the clipboard unasked.
+            .with_back_forward_navigation_gestures(true);
+        #[cfg(windows)]
+        if let Some(a) = &args {
+            use wry::WebViewBuilderExtWindows;
+            b = b.with_additional_browser_args(a.as_str());
+        }
         // Downloads: wry's WebKitGTK handler passes a path where WebKit wants a file:// URI
         // and re-registers on the shared context for every tab, so Linux uses lin.rs instead.
         #[cfg(not(target_os = "linux"))]
@@ -698,18 +743,35 @@ impl App {
                 {
                     lin::apply_cookie_policy(&wv, self.settings().third_party_cookies);
                     self.shield.borrow_mut().set_bypass(id, proxied);
-                    lin::apply_proxy(&wv, proxied || (session.is_none() && !private && self.settings().proxy_active() && self.settings().proxy_all_tabs), self.settings());
+                    lin::apply_proxy(&wv, proxied || (session.is_none() && !private && self.settings().proxy_active() && self.settings().proxy_everywhere()), self.settings());
                     lin::watch_https_failures(&wv, id, self.shield.clone(), self.proxy.clone());
                     lin::watch_downloads(&wv, self.download_dir_cell.clone(), self.proxy.clone());
                     lin::watch_find(&wv, id, self.proxy.clone());
                     lin::filter_requests(&wv, id, self.shield.clone(), self.net.clone());
                     lin::download_unviewable(&wv);
+                    lin::watch_permissions(&wv, id, self.asks.clone());
+                    lin::watch_requests(&wv, id, self.log.clone());
+                    if self.log.borrow().recording {
+                        lin::watch_page(&wv, true);
+                    }
                     let _ = wv.load_url(&load);
                 }
                 #[cfg(windows)]
                 {
-                    let blocking = self.shield.borrow().enabled;
+                    self.reopen = None;
+                    if let (Some(s), Some(a)) = (session, args) {
+                        self.session_args.insert(s, a);
+                    }
+                    self.shield.borrow_mut().set_bypass(id, proxied);
+                    let blocking = self.shield.borrow().enabled && !proxied;
                     win::install_hooks(&wv, id, self.shield.clone(), self.proxy.clone(), blocking);
+                    win::watch_permissions(&wv, id, self.asks.clone());
+                    if self.settings().testing_tools {
+                        win::watch_requests(&wv, id, self.log.clone());
+                    }
+                    if proxied && self.settings().proxy_trusted() {
+                        win::trust_proxy(&wv);
+                    }
                     win::set_theme(&wv, &self.settings().theme);
                     if !visible {
                         win::set_background(&wv, true);
@@ -722,7 +784,16 @@ impl App {
                 t.webview = Some(wv);
                 t.loading = true;
             }
-            Err(e) => eprintln!("jumpbox: failed to create tab: {e}"),
+            Err(e) => {
+                eprintln!("jumpbox: failed to create tab: {e}");
+                // Windows: an isolated session can't restart with other proxy settings until
+                // its old browser process has gone. Never opened without them instead.
+                if cfg!(windows) && session.is_some() && idx == self.active {
+                    let tries = self.reopen.map_or(0, |(_, n)| n) + 1;
+                    let wait = if tries < 40 { 250 } else { 3000 };
+                    self.reopen = Some((Instant::now() + Duration::from_millis(wait), tries));
+                }
+            }
         }
     }
 
@@ -865,6 +936,7 @@ impl App {
             }
         }
         self.active = idx;
+        self.sync_permissions();
         if self.tabs[idx].webview.is_none() {
             self.create_tab_webview(idx);
         }
@@ -897,6 +969,7 @@ impl App {
         }
         let tab = self.tabs.remove(idx);
         self.forget_tab(tab.id);
+        self.temp_permissions.remove(&format!("tab{}", tab.id));
         if !tab.private && !pages::is_newtab(&tab.url) {
             let closed = &mut self.store.session.closed;
             closed.push(SessionTab {
@@ -944,6 +1017,8 @@ impl App {
 
     fn forget_tab(&self, id: u64) {
         self.shield.borrow_mut().forget_tab(id);
+        self.asks.forget(id);
+        self.log.borrow_mut().clear(id);
         #[cfg(target_os = "linux")]
         self.net.borrow_mut().forget(id);
     }
@@ -1241,11 +1316,12 @@ impl App {
             "tabs": self.tabs_json(),
             "groups": self.groups_json(),
             "findOpen": self.find_open,
+            "ask": self.ask_json(),
             "session": t.map(|t| self.session_json(t)),
             "proxied": t.is_some_and(|t| self.proxied(t)),
             "update": self.update_json(),
-            "proxy": { "show": isolate::SUPPORTED && self.settings().testing_tools, "on": self.settings().proxy_active(),
-                       "url": self.settings().proxy_url, "all": self.settings().proxy_all_tabs },
+            "proxy": { "show": self.settings().testing_tools, "on": self.settings().proxy_active(),
+                       "url": self.settings().proxy_url, "all": self.settings().proxy_everywhere() },
             "compact": self.settings().compact_toolbar,
             "url": shown_url,
             "secure": url.starts_with("https://"),
@@ -1275,9 +1351,9 @@ impl App {
     }
 
     fn sidebar_state(&mut self) -> Value {
-        let tools = isolate::SUPPORTED && self.settings().testing_tools;
+        let tools = self.settings().testing_tools;
         let mut panel = self.settings().sidebar_panel.clone();
-        if panel == "recon" && !tools {
+        if ["recon", "requests"].contains(&panel.as_str()) && !tools {
             panel = "tabs".into();
         }
         let mut v = json!({
@@ -1329,6 +1405,7 @@ impl App {
                 }
             }
             "recon" => v["recon"] = self.recon_json(),
+            "requests" => v["requests"] = self.requests_json(),
             "tabs" => {
                 v["tabs"] = json!(self.tabs_json());
                 v["groups"] = json!(self.groups_json());
@@ -1342,6 +1419,7 @@ impl App {
     /// that only bump the blocked counter are rate-limited.
     fn push_ui(&mut self) {
         self.recon_refresh(false);
+        self.sync_requests();
         let counter_due = self.counter_dirty && self.last_chrome_push.elapsed() >= COUNTER_INTERVAL;
         if self.chrome_dirty || counter_due {
             self.chrome_dirty = false;
@@ -1372,7 +1450,10 @@ impl App {
 
     /// When the event loop should wake next: soon if a throttled update is waiting.
     fn next_wake(&self) -> Instant {
-        let tick = Instant::now() + Duration::from_secs(1);
+        let mut tick = Instant::now() + Duration::from_secs(1);
+        if let Some((at, _)) = self.reopen {
+            tick = tick.min(at);
+        }
         if self.counter_dirty {
             (self.last_chrome_push + COUNTER_INTERVAL).min(tick)
         } else {
@@ -1573,7 +1654,7 @@ impl App {
             &item("ungroup", "Remove from group", "", t.group.is_some()),
             &PredefinedMenuItem::separator(),
         ]);
-        if isolate::SUPPORTED && self.settings().testing_tools {
+        if self.settings().testing_tools {
             let _ = menu.append(&item("isolate", "Open in a new isolated session", "", !t.private));
         }
         if let Some(s) = self.session(t.session) {
@@ -1626,7 +1707,7 @@ impl App {
             &item("new_tab", "New tab", "Ctrl+T"),
             &item("new_private", "New private tab", "Ctrl+Shift+N"),
         ]);
-        let tools = isolate::SUPPORTED && self.settings().testing_tools;
+        let tools = self.settings().testing_tools;
         if tools {
             let _ = menu.append(&item("isolated", "New isolated tab", ""));
         }
@@ -1646,7 +1727,7 @@ impl App {
             let text = format!("Proxy ({})", self.settings().proxy_url.trim_start_matches("http://"));
             let _ = menu.append(&CheckMenuItem::with_id("main:proxy", text, true, self.settings().proxy_active(), None));
         }
-        if isolate::SUPPORTED {
+        if isolate::FULL {
             let levels = Submenu::new("Security level", true);
             for l in isolate::LEVELS {
                 let text = l[..1].to_uppercase() + &l[1..];
@@ -1762,7 +1843,7 @@ impl App {
                 "level_standard" => self.set_level("standard"),
                 "level_strict" => self.set_level("strict"),
                 "find" => self.open_find(),
-                "tabs" | "shield" | "recon" => self.open_sidebar(action, false),
+                "tabs" | "shield" | "recon" | "requests" => self.open_sidebar(action, false),
                 "back" => return self.shortcut("A-ArrowLeft"),
                 "forward" => return self.shortcut("A-ArrowRight"),
                 "reload" => return self.shortcut("F5"),
@@ -1867,7 +1948,7 @@ impl App {
             let on = self.shield.borrow().enabled;
             for t in &self.tabs {
                 if let Some(wv) = &t.webview {
-                    win::set_blocking(wv, on);
+                    win::set_blocking(wv, on && !self.proxied(t));
                 }
             }
         }
@@ -1967,6 +2048,7 @@ impl App {
         new.sidebar_panel = self.store.settings.sidebar_panel.clone();
         new.sidebar_width = self.store.settings.sidebar_width;
         new.newtab_hidden = self.store.settings.newtab_hidden.clone();
+        new.site_permissions = self.store.settings.site_permissions.clone();
         let old = std::mem::replace(&mut self.store.settings, new);
         let s = self.store.settings.clone();
         {
@@ -2006,7 +2088,7 @@ impl App {
         if old.https_only != s.https_only {
             self.sync_https(None);
         }
-        let route = |s: &Settings| (s.proxy_active(), s.proxy_url.clone(), s.proxy_all_tabs, s.proxy_trust);
+        let route = |s: &Settings| (s.proxy_active(), s.proxy_url.clone(), s.proxy_everywhere(), s.proxy_trust);
         if route(&old) != route(&s) {
             self.sync_proxy();
         }
@@ -2146,6 +2228,7 @@ impl App {
                 self.last_chrome_state.clear();
                 self.chrome_dirty = true;
             }
+            "permission" => self.answer_permission(u64_of(&m, "id"), str_of(&m, "answer")),
             "navigate" => {
                 let input = str_of(&m, "input").to_string();
                 self.navigate_active(&input);
@@ -2233,6 +2316,26 @@ impl App {
                 self.open_sidebar(&p, false);
             }
             "recon_refresh" => self.recon_refresh(true),
+            "requests_clear" => {
+                if let Some(t) = self.active_tab() {
+                    self.log.borrow_mut().clear(t.id);
+                }
+            }
+            "requests_keep" => self.log.borrow_mut().keep = bool_of(&m, "on"),
+            "requests_reload" => self.with_active_webview(|w| {
+                let _ = w.reload();
+            }),
+            "request" => {
+                let d = self.request_detail(u64_of(&m, "id"));
+                if let Some(s) = &self.sidebar {
+                    let _ = s.evaluate_script(&format!("window.jumpbox&&jumpbox.detail({d})"));
+                }
+                return false;
+            }
+            "request_copy" => {
+                self.copy_curl(u64_of(&m, "id"), bool_of(&m, "cookies"));
+                return false;
+            }
             "recon_copy" => {
                 self.recon_copy();
                 return false;
@@ -2366,6 +2469,12 @@ impl App {
                     if let Some(css) = css.filter(|c| !c.is_empty()) {
                         self.reply_cosmetic(tab, &css);
                     }
+                }
+                return false;
+            }
+            "sent" => {
+                if !internal {
+                    self.log.borrow_mut().sent(tab, str_of(&m, "method"), str_of(&m, "url"), str_of(&m, "body"));
                 }
                 return false;
             }
@@ -2504,7 +2613,11 @@ impl App {
                     }
                 }
             }
-            "settings_reset" => self.apply_settings(Settings::default()),
+            "settings_reset" => {
+                self.store.settings.site_permissions.clear();
+                self.apply_settings(Settings::default());
+            }
+            "forget_permission" => self.forget_permission(str_of(&m, "site"), str_of(&m, "kind")),
             "default_status" | "make_default" | "default_unregister" => {
                 // Registry / xdg tools can be slow; answer from a worker thread.
                 let which = cmd.to_string();
@@ -2740,8 +2853,20 @@ impl App {
         self.last_flush = Instant::now();
     }
 
+    /// Windows: try again to open the tab on screen (see `create_tab_webview`).
+    fn retry_open(&mut self) {
+        if self.active_tab().is_some_and(|t| t.webview.is_none()) {
+            self.activate(self.active);
+        } else {
+            self.reopen = None;
+        }
+    }
+
     fn maintenance(&mut self) {
         self.last_maintenance = Instant::now();
+        if self.sweep_due {
+            self.sweep_sessions();
+        }
         for t in self.tabs.iter_mut() {
             if let Some(wv) = &t.webview {
                 #[cfg(windows)]
@@ -2796,7 +2921,8 @@ impl App {
         match ev {
             UserEvent::ChromeIpc(b) => return self.on_chrome_ipc(&b),
             UserEvent::SidebarIpc(b) => return self.on_sidebar_ipc(&b),
-            #[cfg(target_os = "linux")]
+            UserEvent::Permission => self.sync_permissions(),
+            UserEvent::RequestsDue => self.log.borrow_mut().due = true,
             UserEvent::Recon { tab, data } => self.on_recon(tab, *data),
             UserEvent::Update(ev) => self.on_update(ev),
             UserEvent::PaletteIpc(b) => return self.on_palette_ipc(&b),
@@ -2997,6 +3123,7 @@ fn main() {
 
     #[cfg(target_os = "linux")]
     let backdrop = lin::backdrop(&window);
+    let asks = permissions::Asks(Default::default(), proxy.clone());
     let mut app = App {
         #[cfg(target_os = "linux")]
         backdrop,
@@ -3016,8 +3143,14 @@ fn main() {
         palette: palette::Palette::default(),
         sessions: Vec::new(),
         last_session: 0,
-        #[cfg(target_os = "linux")]
         session_ctx: Default::default(),
+        session_args: Default::default(),
+        sweep_due: false,
+        reopen: None,
+        asks,
+        ask_shown: false,
+        temp_permissions: Default::default(),
+        log: Default::default(),
         http_allowed: Vec::new(),
         find_open: false,
         find_text: String::new(),
@@ -3060,6 +3193,17 @@ fn main() {
         let dir = app.store.download_dir();
         *app.download_dir_cell.borrow_mut() = dir;
     }
+    app.log.borrow_mut().wake = Some({
+        let p = app.proxy.clone();
+        Box::new(move || {
+            // A busy page makes hundreds of requests a second, so gather them up first.
+            let p = p.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(COUNTER_INTERVAL);
+                let _ = p.send_event(UserEvent::RequestsDue);
+            });
+        })
+    });
     app.instance = Some(primary.serve({
         let p = Mutex::new(app.proxy.clone());
         move |urls| {
@@ -3155,6 +3299,9 @@ fn main() {
         let mut quit = false;
         match event {
             Event::NewEvents(StartCause::ResumeTimeReached { .. }) => {
+                if app.reopen.is_some_and(|(at, _)| at <= Instant::now()) {
+                    app.retry_open();
+                }
                 if app.last_flush.elapsed() > Duration::from_secs(3) {
                     app.flush();
                 }

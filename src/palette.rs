@@ -130,12 +130,13 @@ impl App {
 
         add("main:new_tab".into(), "New tab", "Ctrl+T");
         add("main:new_private".into(), "New private tab", "Ctrl+Shift+N");
-        if crate::isolate::SUPPORTED && s.testing_tools {
+        if s.testing_tools {
             add("main:isolated".into(), "New isolated tab", "");
             if web && !t.private {
                 add(format!("tab:isolate:{id}"), "Open this page in a new isolated session", "");
             }
             add("main:recon".into(), "Recon panel", "");
+            add("main:requests".into(), "Request log", "");
             let addr = s.proxy_url.trim_start_matches("http://");
             add("main:proxy".into(), &format!("{} proxy ({addr})", onoff(s.proxy_active())), "");
         }
@@ -143,7 +144,7 @@ impl App {
             add(format!("tab:new:{id}"), &format!("New tab in {}", x.name), "");
             add(format!("tab:session_rename:{id}"), &format!("Rename session: {}", x.name), "");
         }
-        if crate::isolate::SUPPORTED {
+        if crate::isolate::FULL {
             for l in crate::isolate::LEVELS.iter().filter(|l| **l != s.level()) {
                 add(format!("main:level_{l}"), &format!("Security level: {}{}", l[..1].to_uppercase(), &l[1..]), "");
             }

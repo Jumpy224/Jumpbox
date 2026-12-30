@@ -53,6 +53,7 @@
   <div id="toast">Saved</div>
 <script>
 (() => {
+  const KINDS = { camera: 'Camera', microphone: 'Microphone', location: 'Location', notifications: 'Notifications', clipboard: 'Clipboard', screen: 'Screen' };
   const SECTIONS = [
     ['general', 'General', 'home'], ['appearance', 'Appearance', 'sidebar'], ['newtab', 'New tab page', 'plus'], ['search', 'Search', 'search'],
     ['shield', 'Ad blocker', 'shield'], ['security', 'Security', 'lock'], ['performance', 'Performance', 'bolt'], ['downloads', 'Downloads', 'download'],
@@ -163,24 +164,28 @@
       <div class="addrow"><input id="ah" placeholder="example.com"><button class="btn" id="addallow">${icon('plus')} Add site</button></div>
     </div></section>
 
-    <section id="security"><h2>Security</h2>${D.countsAll ? '<div class="card"><div class="note">Security levels, the proxy switch, isolated sessions and the recon panel aren\'t available on Windows yet.</div></div>' : `
+    <section id="security"><h2>Security</h2>${D.countsAll ? '' : `
     <div class="levels">${[
       ['basic', 'Basic', 'For everyday browsing. Ads and trackers are blocked, and sites work normally. Testing tools are hidden.'],
-      ['standard', 'Standard', 'The same protection as Basic, plus the testing tools: proxy switch, isolated sessions and the recon panel.'],
+      ['standard', 'Standard', 'The same protection as Basic, plus the testing tools: proxy switch, isolated sessions, recon and the request log.'],
       ['strict', 'Strict', 'Only loads sites over HTTPS and blocks third-party cookies. Some sign-ins and embedded apps, such as Teams, may break.'],
-    ].map(([v, n, d]) => `<button class="level ${D.level === v ? 'on' : ''}" data-level="${v}"><b>${n}</b><span>${d}</span></button>`).join('')}</div>
-    <div class="card">
+    ].map(([v, n, d]) => `<button class="level ${D.level === v ? 'on' : ''}" data-level="${v}"><b>${n}</b><span>${d}</span></button>`).join('')}</div>`}
+    <div class="card">${D.countsAll ? '' : `
       ${D.level === 'custom' ? '<div class="note">Custom: your settings below don\'t match a level. Pick one above to reset them.</div>' : ''}
       ${item('HTTPS-only', 'Upgrades http links and warns before opening a site without encryption. Local addresses and addresses with a port number are left alone.', sw('https_only', s.https_only))}
-      ${item('Allow third-party cookies', 'Needed by embedded apps like SharePoint inside Teams and some sign-in pages. Turning it off blocks more cross-site tracking.', sw('third_party_cookies', s.third_party_cookies))}
-      ${item('Show testing tools', 'Proxy switch in the toolbar, isolated sessions and the recon panel', sw('testing_tools', s.testing_tools))}
+      ${item('Allow third-party cookies', 'Needed by embedded apps like SharePoint inside Teams and some sign-in pages. Turning it off blocks more cross-site tracking.', sw('third_party_cookies', s.third_party_cookies))}`}
+      ${item('Show testing tools', 'Proxy switch in the toolbar, isolated sessions, recon and the request log', sw('testing_tools', s.testing_tools))}
     </div>
     ${s.testing_tools ? `<h2 style="margin-top:18px">Proxy (Burp, ZAP, mitmproxy)</h2><div class="card">
-      ${item('Use the proxy', 'Also the Proxy button in the toolbar. Ad blocking is off in proxied tabs so you see all the traffic.', sw('proxy_on', s.proxy_on))}
+      ${item('Use the proxy', 'Also the Proxy button in the toolbar. Ad blocking is off in proxied tabs so you see all the traffic.' + (D.countsAll ? ' Switching reloads your isolated tabs; other tabs always connect directly.' : ''), sw('proxy_on', s.proxy_on))}
       ${item('Address', 'http:// or socks5://', `<input type="text" data-key="proxy_url" value="${esc(s.proxy_url)}" placeholder="http://127.0.0.1:8080">`)}
-      ${item('Which tabs', '', `<select id="pscope"><option value="0" ${s.proxy_all_tabs ? '' : 'selected'}>Isolated tabs only</option><option value="1" ${s.proxy_all_tabs ? 'selected' : ''}>All tabs</option></select>`)}
+      ${D.countsAll ? '' : item('Which tabs', '', `<select id="pscope"><option value="0" ${s.proxy_all_tabs ? '' : 'selected'}>Isolated tabs only</option><option value="1" ${s.proxy_all_tabs ? 'selected' : ''}>All tabs</option></select>`)}
       ${item('Accept the proxy\'s certificates', D.proxyLocal ? 'Lets you read HTTPS without installing the proxy\'s CA. Certificate problems on the real site won\'t show in proxied tabs.' : 'Has no effect: only works for a proxy on this computer. For a remote one, install its CA certificate instead.', sw('proxy_trust', s.proxy_trust))}
-    </div>` : ''}`}</section>
+    </div>` : ''}
+    <h2 style="margin-top:18px">What sites can use</h2><div class="card">
+      ${s.site_permissions.length ? s.site_permissions.map((r, i) => item(esc(r.site), `${KINDS[r.kind]}: ${r.allow ? 'allowed' : 'blocked'}`, `<button class="btn" data-rmperm="${i}">Forget</button>`)).join('')
+        : '<div class="note">None yet. Sites ask before using your camera, microphone, location, notifications or clipboard, and your answers are listed here.</div>'}
+    </div></section>
 
     <section id="performance"><h2>Performance</h2><div class="card">
       ${item('Put inactive tabs to sleep', 'Frees their memory; they reload when you click them. Tabs playing audio stay awake.',
@@ -271,6 +276,11 @@
       return;
     }
     if (b.id === 'upbtn') { send({ cmd: 'update' }); return; }
+    if (b.dataset.rmperm !== undefined) {
+      const r = cfg.site_permissions[+b.dataset.rmperm];
+      send({ cmd: 'forget_permission', site: r.site, kind: r.kind });
+      return;
+    }
     if (b.dataset.level) { send({ cmd: 'set_level', level: b.dataset.level }); return; }
     if (b.id === 'unhide') { send({ cmd: 'newtab_unhide' }); cfg.newtab_hidden = []; render(); return; }
     if (b.id === 'wppick') { $('#wpfile').click(); return; }

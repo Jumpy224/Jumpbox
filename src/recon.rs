@@ -109,7 +109,6 @@ pub struct Finding {
 }
 
 /// Runs in the page. Read-only, and everything is cut to size.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub const SCRIPT: &str = r#"(() => {
   const cut = (s, n) => String(s == null ? '' : s).slice(0, n || 300);
   const all = (q, n) => Array.from(document.querySelectorAll(q)).slice(0, n);
@@ -342,12 +341,10 @@ pub fn analyse(d: &Data) -> Vec<Finding> {
 }
 
 /// One line of text, safe inside Markdown.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 fn line(s: &str) -> String {
     s.chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>().replace('|', "\\|").replace('<', "&lt;").replace('[', "\\[").replace('`', "'")
 }
 
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub fn markdown(d: &Data, when: &str) -> String {
     let mut o = format!("# Recon: {}\n\n- URL: {}\n- Status: {}\n- Date: {when}\n", line(&d.host()), line(&d.url), d.status);
     o += if d.asked {

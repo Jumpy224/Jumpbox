@@ -2,7 +2,7 @@ name: Build
 
 on:
   push:
-    branches: [main]
+    branches: [main, android]
   pull_request:
   workflow_dispatch:
   workflow_call:
@@ -64,6 +64,12 @@ jobs:
         run: cargo test --locked
       - name: Build
         run: cargo build --release --locked
+      - name: Use it
+        if: inputs.ref == '' # a release is made from code that has been through this
+        timeout-minutes: 10
+        run: |
+          pip install --quiet websocket-client==1.8.0
+          python tests/windows.py target/release/jumpbox.exe
       - name: Package
         shell: pwsh
         run: |

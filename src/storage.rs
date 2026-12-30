@@ -97,6 +97,8 @@ pub struct Settings {
     pub proxy_all_tabs: bool,
     /// Accept the proxy's certificates (only honoured for a proxy on this machine).
     pub proxy_trust: bool,
+    /// What websites may use (see permissions.rs).
+    pub site_permissions: Vec<crate::permissions::Rule>,
     // ---- new tab page
     pub newtab_shortcuts: bool,
     pub newtab_clock: bool,
@@ -157,6 +159,7 @@ impl Default for Settings {
             proxy_url: "http://127.0.0.1:8080".into(),
             proxy_all_tabs: false,
             proxy_trust: true,
+            site_permissions: Vec::new(),
             newtab_shortcuts: true,
             newtab_clock: true,
             newtab_stats: true,

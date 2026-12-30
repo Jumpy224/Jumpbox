@@ -78,6 +78,12 @@
   #findq.none { border-color: var(--bad); }
   #findn { color: var(--muted); font-size: 12px; min-width: 84px; padding: 0 8px; }
 
+  /* ---------- a site asking for something ---------- */
+  #ask { height: 42px; display: none; align-items: center; gap: 8px; padding: 0 12px 6px; background: var(--surface); flex: none; }
+  body.ask #ask { display: flex; }
+  #askt { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #ask button { flex: none; height: 28px; }
+
   /* ---------- toolbar ---------- */
   #bar {
     height: 46px; display: flex; align-items: center; gap: 2px; padding: 0 8px;
@@ -164,6 +170,12 @@
     <button class="icon-btn" id="findnext" title="Next match (Enter)"></button>
     <button class="icon-btn" id="findx" title="Close (Esc)"></button>
   </div>
+  <div id="ask">
+    <span id="askt"></span>
+    <button class="btn primary" data-answer="allow">Allow</button>
+    <button class="btn" data-answer="block">Block</button>
+    <button class="icon-btn" data-answer="" id="askx" title="Not now"></button>
+  </div>
 
 <script>
 (() => {
@@ -192,6 +204,7 @@
   setIcon('findprev', 'up');
   setIcon('findnext', 'down');
   setIcon('findx', 'x');
+  setIcon('askx', 'x');
 
   function tabIcon(t) {
     if (t.loading && !t.internal) return '<span class="spinner"></span>';
@@ -284,12 +297,27 @@
     }
   }
 
+  let askId = 0;
+  function renderAsk(a) {
+    document.body.classList.toggle('ask', !!a);
+    if (!a || a.id === askId) return;
+    askId = a.id;
+    $('#askt').innerHTML = `<b>${esc(a.site.replace(/^https:\/\//, ''))}</b> wants to ${esc(a.what)}`;
+    $('#askt').title = a.site;
+    // It appears where the page was a moment ago: don't let a click meant for the page answer it.
+    const b = $$('#ask button');
+    b.forEach(x => { x.disabled = true; });
+    setTimeout(() => b.forEach(x => { x.disabled = false; }), 600);
+  }
+  $$('#ask button').forEach(b => { b.onclick = () => send({ cmd: 'permission', id: askId, answer: b.dataset.answer }); });
+
   function renderBar() {
     applyLook(S);
     document.body.classList.toggle('private', !!S.private);
     document.body.classList.toggle('show-bm', !!S.bookmarksBar);
     document.body.classList.toggle('compact', !!S.compact);
     document.body.classList.toggle('find', !!S.findOpen);
+    renderAsk(S.ask);
     if (!S.findOpen && findq.value) { findq.value = ''; showCount(-1); }
     $('#dl').classList.toggle('busy', S.downloads > 0);
 

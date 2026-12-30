@@ -22,8 +22,8 @@ the address rules with the desktop version (`android/core` compiles them from `s
 
 It has tabs, tab groups, private tabs with separate cookies, ad blocking, bookmarks, history,
 downloads, find in page, desktop sites, dark/light themes and signed self-updates, and can be your
-default browser. Websites can't use the camera, microphone or location yet, and ads sent over
-websockets aren't blocked.
+default browser. Websites ask before using the camera, microphone or location; Android gives apps no
+way to offer them notifications. Ads sent over websockets aren't blocked.
 
 The testing tools differ from the desktop's in two ways, because of what Android allows. The proxy
 is for every tab or none. And recon can't see a page's response headers, so it offers to request
@@ -66,16 +66,26 @@ GitHub builds it on every change and uses it in emulators (`android/test/drive.p
 - Standard (default): the same protection plus the testing tools
 - Strict: HTTPS-only with a warning page, and no third-party cookies
 
-**Testing tools** (Linux)
+**Testing tools**
 - Isolated sessions: tabs with their own cookies and storage. Links stay in the session, logins
   survive a restart, and the data is deleted when the session's last tab closes.
+- Request log (sidebar): what the page asks for while the panel is open, with headers, what was sent
+  and "Copy as curl". Cookies and sign-in headers are left out of the command unless you choose to
+  include them. Kept in memory only. On Linux, pages report what they sent themselves, because
+  WebKit doesn't say, so uploads and other files aren't shown.
 - Recon panel (sidebar): security headers, cookie flags, certificate, forms, scripts, other
   hosts, libraries and HTML comments of the current page, with a report to copy as Markdown.
   Passive: it only reads what was already loaded, and never records cookie values.
 - Proxy switch for Burp, ZAP or mitmproxy: isolated tabs only by default. If the proxy isn't
   running, those tabs fail rather than connect directly. Certificates are only accepted from a
-  proxy on this computer. Ad blocking is off in proxied tabs.
+  proxy on this computer. Ad blocking is off in proxied tabs. On Windows only isolated tabs can
+  use it, and switching it reloads them.
 - Isolated and proxied tabs aren't added to history.
+
+**Site permissions**
+- Websites have to ask before using your camera, microphone, location, notifications, clipboard or
+  (Linux) screen. Answers are remembered per site, and can be undone in Settings → Security.
+  In private and isolated tabs they're forgotten with the tab or session.
 
 **Session**
 - Restores your tabs, pinned state, per-tab zoom and window size/position on startup
@@ -234,6 +244,9 @@ src/
   palette.rs   command palette and naming prompt
   find.rs      find in page (Linux)
   isolate.rs   security levels, isolated sessions, proxy switch (+ tests)
+  requests.rs  request log and "Copy as curl" (+ tests)
+  permissions.rs  asking before a site uses the camera, location and so on (+ tests)
+  der.rs       reads the certificate for recon on Windows (+ tests)
   update.rs    signed updates from GitHub releases (+ tests)
   shared.rs    what the Android version shares (with shield.rs)
   release.rs   what counts as a genuine release (+ tests), shared with Android
@@ -241,7 +254,8 @@ src/
   storage.rs   settings / session / bookmarks / history / downloads persistence
   pages.rs     jumpbox:// internal pages and URL helpers
   ui/          chrome.html (tabs + toolbar), sidebar.html, newtab.html, settings.html,
-               about.html, common.css/js, page.js (injected into every page)
+               about.html, common.css/js, page.js (injected into every page),
+               watch.js (Linux, only while the request log is open)
 ```
 
 The toolbar, sidebar and internal pages are small HTML files compiled into the binary and
@@ -254,7 +268,7 @@ only `jumpbox://` pages may send privileged commands (settings, clearing data).
   beacons) are blocked too, but WebKit doesn't report them, so they aren't counted.
 - Linux: rules WebKit's content blocker can't express (e.g. `$redirect`, `$removeparam`) are skipped.
 - The Linux find bar shows the number of matches, not which one you're on (WebKit doesn't say).
-- Security levels, isolated sessions and the proxy switch aren't available on Windows yet.
+- Security levels (HTTPS-only and blocking third-party cookies) aren't available on Windows yet.
 - HTTPS-only leaves local addresses and addresses with a port number alone.
 - No browser extensions, no sync, single window.
 - Rendering speed is the engine's (WebView2 is Chromium-based); Jumpbox's job is to keep

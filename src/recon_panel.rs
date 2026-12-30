@@ -14,7 +14,7 @@ pub struct Recon {
 impl App {
     pub fn recon_open(&self) -> bool {
         let s = self.settings();
-        crate::isolate::SUPPORTED && s.testing_tools && s.sidebar_open && !s.sidebar_collapsed && s.sidebar_panel == "recon"
+        s.testing_tools && s.sidebar_open && !s.sidebar_collapsed && s.sidebar_panel == "recon"
     }
 
     /// Collect for the page on screen, if the panel is showing and hasn't got it yet.
@@ -32,14 +32,15 @@ impl App {
         }
         self.recon = Recon { target: now.clone(), data: None };
         self.sidebar_dirty = true;
-        #[cfg(target_os = "linux")]
         if let Some((tab, _)) = now {
             let proxied = self.active_tab().is_some_and(|t| self.proxied(t));
+            #[cfg(target_os = "linux")]
             self.with_active_webview(|wv| crate::lin::recon(wv, tab, proxied, self.proxy.clone()));
+            #[cfg(windows)]
+            self.with_active_webview(|wv| crate::win::recon(wv, tab, proxied, self.log.clone(), self.proxy.clone()));
         }
     }
 
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub fn on_recon(&mut self, tab: u64, data: Data) {
         // Too late if the tab moved on in the meantime.
         if self.recon.target.as_ref().is_some_and(|(t, u)| *t == tab && *u == data.url) {
@@ -50,7 +51,8 @@ impl App {
 
     pub fn recon_json(&self) -> Value {
         let Some(d) = &self.recon.data else { return json!({ "waiting": self.recon.target.is_some() }) };
-        if d.status == 0 && d.headers.is_empty() {
+        // On Windows they're also unknown for a page opened before the testing tools were on.
+        if cfg!(not(windows)) && d.status == 0 && d.headers.is_empty() {
             return json!({ "failed": true });
         }
         recon::view(d)
@@ -58,10 +60,9 @@ impl App {
 
     /// Put the report on the clipboard.
     pub fn recon_copy(&self) {
-        #[cfg(target_os = "linux")]
-        if let Some(d) = self.recon.data.as_ref().filter(|d| d.status != 0) {
+        if let Some(d) = self.recon.data.as_ref().filter(|d| cfg!(windows) || d.status != 0) {
             let when = crate::shield::format_local_time();
-            gtk::Clipboard::get(&gtk::gdk::SELECTION_CLIPBOARD).set_text(&recon::markdown(d, &when));
+            crate::copy_text(&recon::markdown(d, &when));
         }
     }
 }

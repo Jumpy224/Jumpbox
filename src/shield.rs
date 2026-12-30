@@ -138,13 +138,17 @@ impl Shield {
             .any(|a| host == *a || host.ends_with(&format!(".{a}")))
     }
 
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub fn set_bypass(&mut self, tab: u64, on: bool) {
         if on {
             self.bypass.insert(tab);
         } else {
             self.bypass.remove(&tab);
         }
+    }
+
+    #[cfg(windows)]
+    pub fn bypassed(&self, tab: u64) -> bool {
+        self.bypass.contains(&tab)
     }
 
     /// Linux: should this page have the network filter attached?

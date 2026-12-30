@@ -61,6 +61,20 @@
   .kv { padding: 3px 8px; line-height: 1.45; }
   .kv b { color: var(--text); font-weight: 500; }
   details > summary { cursor: pointer; padding: 9px 8px 5px; font-size: 12px; font-weight: 600; }
+  /* request log */
+  .rq { padding: 5px 8px; border-radius: 8px; cursor: pointer; }
+  .rq:hover, .rq.open { background: var(--hover); }
+  .rq .l { display: flex; gap: 7px; align-items: baseline; font-size: 12px; }
+  .rq .m { flex: none; font-size: 10.5px; font-weight: 600; color: var(--muted); min-width: 32px; }
+  .rq .p { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rq .s { flex: none; font-variant-numeric: tabular-nums; color: var(--ok); }
+  .rq .s.redir { color: var(--muted); }
+  .rq .s.bad { color: var(--bad); }
+  .rq .d { font-size: 11px; color: var(--muted); padding-left: 39px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .rqd { padding: 4px 4px 10px; }
+  .rqd .btns { display: flex; gap: 6px; flex-wrap: wrap; padding: 4px 4px 8px; }
+  .rqd .group { padding-top: 6px; }
+  .rqd pre { margin: 0; padding: 3px 8px; font-size: 11.5px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 200px; overflow-y: auto; -webkit-user-select: text; user-select: text; }
   /* shield */
   .card { background: var(--bg2); border-radius: 12px; padding: 12px; margin: 4px 4px 10px; }
   .big { font-size: 30px; font-weight: 650; letter-spacing: -.02em; }
@@ -87,6 +101,7 @@
     <button class="icon-btn" data-panel="shield" title="Ad blocker"></button>
     <button class="icon-btn" data-panel="notes" title="Notes"></button>
     <button class="icon-btn" data-panel="recon" title="Recon" hidden></button>
+    <button class="icon-btn" data-panel="requests" title="Request log" hidden></button>
     <div class="grow"></div>
     <button class="icon-btn" id="settings" title="Settings (Ctrl+,)"></button>
     <button class="icon-btn" id="close" title="Close sidebar"></button>
@@ -96,8 +111,8 @@
 
 <script>
 (() => {
-  const ICONS = { tabs: 'tabs', bookmarks: 'bookmark', history: 'history', downloads: 'download', shield: 'shield', notes: 'notes', recon: 'scan' };
-  const TITLES = { tabs: 'Tabs', bookmarks: 'Bookmarks', history: 'History', downloads: 'Downloads', shield: 'Ad blocker', notes: 'Notes', recon: 'Recon' };
+  const ICONS = { tabs: 'tabs', bookmarks: 'bookmark', history: 'history', downloads: 'download', shield: 'shield', notes: 'notes', recon: 'scan', requests: 'traffic' };
+  const TITLES = { tabs: 'Tabs', bookmarks: 'Bookmarks', history: 'History', downloads: 'Downloads', shield: 'Ad blocker', notes: 'Notes', recon: 'Recon', requests: 'Requests' };
   $$('#rail [data-panel]').forEach(b => {
     b.innerHTML = icon(ICONS[b.dataset.panel]);
     b.onclick = () => {
@@ -340,6 +355,50 @@
     c.scrollTop = top;
   };
 
+  let rqFilter = '', rqOpen = 0, rqDetail = null;
+  R.requests = (first) => {
+    if (first) {
+      shell('Requests', `<input type="search" id="rqf" placeholder="Filter, e.g. api or POST" value="${esc(rqFilter)}">`,
+        `<button class="btn" id="rqr">${icon('reload')} Reload page</button><button class="btn" id="rqc">Clear</button>
+         <label style="display:flex;align-items:center;gap:6px;font-size:12px"><input type="checkbox" id="rqk"> Keep between pages</label>`);
+      $('#rqf').oninput = e => { rqFilter = e.target.value; R.requests(false); };
+      $('#rqr').onclick = () => send({ cmd: 'requests_reload' });
+      $('#rqc').onclick = () => { rqOpen = 0; send({ cmd: 'requests_clear' }); };
+      $('#rqk').onchange = e => send({ cmd: 'requests_keep', on: e.target.checked });
+    }
+    const d = S.requests || { list: [] }, c = $('#content');
+    $('#rqk').checked = !!d.keep;
+    if (!d.list.length) { c.innerHTML = `<div class="empty">${d.web ? 'Nothing recorded yet.<br>Requests are recorded while this panel is open. Reload the page to see them from the start.' : 'Open a website to see what it requests.'}</div>`; return; }
+    const words = rqFilter.toLowerCase().split(/\s+/).filter(Boolean);
+    const list = d.list.filter(r => { const t = `${r.method} ${r.url} ${r.status} ${r.type} ${r.error}`.toLowerCase(); return words.every(w => t.includes(w)); });
+    if (!list.length) { c.innerHTML = '<div class="empty">No matches.</div>'; return; }
+    const row = r => {
+      let host = '', path = r.url;
+      try { const u = new URL(r.url); host = u.host; path = u.pathname + u.search; } catch {}
+      const st = r.error ? 'failed' : r.status || (r.ms == null ? '…' : '–');
+      const cls = r.error || r.status >= 400 ? 'bad' : r.status >= 300 ? 'redir' : '';
+      return `<div class="rq ${r.id === rqOpen ? 'open' : ''}" data-rq="${r.id}" title="${esc(r.url)}">
+        <div class="l"><span class="m">${esc(r.method)}</span><span class="p">${esc(path)}</span><span class="s ${cls}">${esc(st)}</span></div>
+        <div class="d">${esc([host, r.status || r.error ? r.type : '', r.ms == null ? '' : r.ms + ' ms'].filter(Boolean).join(' · '))}</div></div>`
+        + (r.id === rqOpen ? `<div class="rqd">${detail(r)}</div>` : '');
+    };
+    // Follow new requests only if already at the bottom.
+    const top = c.scrollTop, end = c.scrollHeight - c.clientHeight - top < 40 && !rqOpen && !first;
+    c.innerHTML = list.map(row).join('');
+    c.scrollTop = end ? c.scrollHeight : top;
+  };
+  function detail(r) {
+    const x = rqDetail && rqDetail.id === r.id ? rqDetail : null;
+    const heads = h => h.map(([n, v]) => `<div class="kv"><b>${esc(n)}:</b> ${esc(v)}</div>`).join('');
+    return `<div class="btns"><button class="btn" data-copy="0" title="Leaves out cookies and sign-in headers. What was sent, such as a password typed into a form, is included.">${icon('copy')} Copy as curl</button>
+        <button class="btn" data-copy="1" title="Includes your cookies and sign-in headers. Anyone you send it to could use your account.">Copy with cookies</button></div>`
+      + (r.error ? `<div class="kv">${esc(r.error)}</div>` : '')
+      + (x ? (x.unseen_body ? '<div class="kv">What was sent with this request isn\'t visible here, so the copied command leaves it out.</div>' : '')
+        + (x.body ? `<div class="group">Sent</div><pre>${esc(x.body)}</pre>` : '')
+        + (x.response.length ? `<div class="group">Response headers</div>${heads(x.response)}` : '')
+        + (x.request.length ? `<div class="group">Request headers</div>${heads(x.request)}` : '') : '');
+  }
+
   R.notes = (first) => {
     if (first) {
       main.innerHTML = `<header><h2>Notes</h2><span class="muted" id="saved" style="font-size:11.5px"></span></header><textarea id="notes" placeholder="Scratchpad — saved automatically."></textarea>`;
@@ -356,6 +415,21 @@
 
   // ---------------------------------------------------------------- events
   main.addEventListener('click', e => {
+    const cp = e.target.closest('[data-copy]');
+    if (cp) {
+      const was = cp.innerHTML;
+      send({ cmd: 'request_copy', id: rqOpen, cookies: cp.dataset.copy === '1' });
+      cp.innerHTML = icon('check') + ' Copied';
+      setTimeout(() => { cp.innerHTML = was; }, 1500);
+      return;
+    }
+    const rq = e.target.closest('[data-rq]');
+    if (rq) {
+      rqOpen = rqOpen === +rq.dataset.rq ? 0 : +rq.dataset.rq;
+      if (rqOpen) send({ cmd: 'request', id: rqOpen });
+      R.requests(false);
+      return;
+    }
     const row = e.target.closest('.row');
     const act = e.target.closest('[data-act]')?.dataset.act;
     if (act === 'cancel') { editing = null; R.bookmarks(false); return; }
@@ -385,6 +459,7 @@
   });
 
   window.jumpbox = {
+    detail(d) { rqDetail = d; if (panel === 'requests') R.requests(false); },
     update(s) {
       // Notes are only sent when the panel opens, keep what we have otherwise.
       if (s.panel === 'notes' && typeof s.notes !== 'string') delete s.notes;
@@ -397,7 +472,7 @@
       c.title = s.collapsed ? 'Expand sidebar' : 'Collapse sidebar';
       const first = s.panel !== panel || (wasCollapsed && !s.collapsed);
       panel = s.panel;
-      $('#rail [data-panel=recon]').hidden = !s.tools;
+      $$('#rail [data-panel=recon], #rail [data-panel=requests]').forEach(b => { b.hidden = !s.tools; });
       $$('#rail [data-panel]').forEach(b => b.classList.toggle('on', !s.collapsed && b.dataset.panel === panel));
       if (s.collapsed) return;
       // Don't clobber a half-typed search box or an open edit form.

@@ -3,6 +3,7 @@
 //!    fetch, iframes, websockets... everything the page requests)
 //!  * HTML5 fullscreen (videos) via `ContainsFullScreenElementChanged`
 //!  * memory trimming for background tabs
+//!  * permission requests, the request log, the recon panel and the testing proxy
 
 use crate::shield::Shield;
 use crate::UserEvent;
@@ -11,9 +12,12 @@ use std::rc::Rc;
 use tao::event_loop::EventLoopProxy;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
-    take_pwstr, ContainsFullScreenElementChangedEventHandler, TrySuspendCompletedHandler, WebResourceRequestedEventHandler,
+    take_pwstr, CallDevToolsProtocolMethodCompletedHandler, ContainsFullScreenElementChangedEventHandler,
+    ExecuteScriptCompletedHandler, GetCookiesCompletedHandler, GetNonDefaultPermissionSettingsCompletedHandler,
+    PermissionRequestedEventHandler, ServerCertificateErrorDetectedEventHandler, SetPermissionStateCompletedHandler,
+    TrySuspendCompletedHandler, WebResourceRequestedEventHandler, WebResourceResponseReceivedEventHandler,
 };
-use windows::core::{w, Interface, BOOL, PWSTR};
+use windows::core::{w, Interface, BOOL, HSTRING, PWSTR};
 use wry::{MemoryUsageLevel, Theme, WebView, WebViewExtWindows};
 
 pub fn install_hooks(
@@ -80,6 +84,9 @@ unsafe fn install_blocker(
             let Ok(mut sh) = shield.try_borrow_mut() else {
                 return Ok(());
             };
+            if sh.bypassed(tab) {
+                return Ok(());
+            }
 
             // Top-level page loads are never blocked (the user asked for that page);
             // they reset the per-tab counter instead.
@@ -202,4 +209,293 @@ pub fn set_theme(webview: &WebView, theme: &str) {
         _ => Theme::Auto,
     };
     let _ = webview.set_theme(t);
+}
+
+// ---------------------------------------------------------------- permissions
+
+/// Queue the page's requests to use the camera and so on, instead of WebView2's own dialog.
+pub fn watch_permissions(webview: &WebView, tab: u64, asks: crate::permissions::Asks) {
+    use crate::permissions::Kind;
+    let handler = PermissionRequestedEventHandler::create(Box::new(move |sender, args| {
+        let (Some(sender), Some(args)) = (sender, args) else { return Ok(()) };
+        unsafe {
+            let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
+            args.PermissionKind(&mut kind)?;
+            let kind = match kind {
+                COREWEBVIEW2_PERMISSION_KIND_CAMERA => Kind::Camera,
+                COREWEBVIEW2_PERMISSION_KIND_MICROPHONE => Kind::Microphone,
+                COREWEBVIEW2_PERMISSION_KIND_GEOLOCATION => Kind::Location,
+                COREWEBVIEW2_PERMISSION_KIND_NOTIFICATIONS => Kind::Notifications,
+                COREWEBVIEW2_PERMISSION_KIND_CLIPBOARD_READ => Kind::Clipboard,
+                _ => return Ok(()), // WebView2 asks about the rest itself
+            };
+            // Jumpbox remembers the answers. If WebView2 did too, they couldn't be taken back.
+            if let Ok(a) = args.cast::<ICoreWebView2PermissionRequestedEventArgs3>() {
+                a.SetSavesInProfile(false)?;
+            }
+            if let Ok(a) = args.cast::<ICoreWebView2PermissionRequestedEventArgs2>() {
+                a.SetHandled(true)?;
+            }
+            let page = text(|p| sender.Source(p));
+            let deferral = args.GetDeferral()?;
+            asks.add(tab, &page, vec![kind], move |allow| {
+                let state = if allow { COREWEBVIEW2_PERMISSION_STATE_ALLOW } else { COREWEBVIEW2_PERMISSION_STATE_DENY };
+                let _ = args.SetState(state);
+                let _ = deferral.Complete();
+            });
+        }
+        Ok(())
+    }));
+    let mut token = 0i64;
+    if let Err(e) = unsafe { webview.webview().add_PermissionRequested(&handler, &mut token) } {
+        eprintln!("jumpbox: could not watch permission requests: {e}");
+    }
+}
+
+/// Earlier versions left the answers to WebView2, which keeps them where they can't be seen or
+/// changed. Forget those, so sites ask again.
+pub fn forget_old_permissions(webview: &WebView) {
+    let profile = || unsafe { webview.webview().cast::<ICoreWebView2_13>()?.Profile()?.cast::<ICoreWebView2Profile4>() };
+    let Ok(profile) = profile() else { return };
+    let p = profile.clone();
+    let handler = GetNonDefaultPermissionSettingsCompletedHandler::create(Box::new(move |result, list| {
+        result?;
+        let Some(list) = list else { return Ok(()) };
+        unsafe {
+            let mut n = 0;
+            list.Count(&mut n)?;
+            for i in 0..n {
+                let one = list.GetValueAtIndex(i)?;
+                let mut kind = COREWEBVIEW2_PERMISSION_KIND::default();
+                one.PermissionKind(&mut kind)?;
+                let origin = HSTRING::from(text(|p| one.PermissionOrigin(p)));
+                let done = SetPermissionStateCompletedHandler::create(Box::new(|_| Ok(())));
+                p.SetPermissionState(kind, &origin, COREWEBVIEW2_PERMISSION_STATE_DEFAULT, &done)?;
+            }
+        }
+        Ok(())
+    }));
+    let _ = unsafe { profile.GetNonDefaultPermissionSettings(&handler) };
+}
+
+// ---------------------------------------------------------------- request log, recon, proxy
+
+/// Read a string that WebView2 allocates for us ("" if it can't be read).
+fn text(get: impl FnOnce(*mut PWSTR) -> windows::core::Result<()>) -> String {
+    let mut p = PWSTR::null();
+    match get(&mut p) {
+        Ok(()) if !p.is_null() => take_pwstr(p),
+        _ => String::new(),
+    }
+}
+
+fn flag(get: impl FnOnce(*mut BOOL) -> windows::core::Result<()>) -> bool {
+    let mut b = BOOL::default();
+    get(&mut b).is_ok() && b.as_bool()
+}
+
+fn header_list(it: windows::core::Result<ICoreWebView2HttpHeadersCollectionIterator>) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    let Ok(it) = it else { return out };
+    unsafe {
+        let mut more = flag(|b| it.HasCurrentHeader(b));
+        while more && out.len() < 100 {
+            let (mut n, mut v) = (PWSTR::null(), PWSTR::null());
+            if it.GetCurrentHeader(&mut n, &mut v).is_err() {
+                break;
+            }
+            out.push((take_pwstr(n), take_pwstr(v)));
+            more = flag(|b| it.MoveNext(b));
+        }
+    }
+    out
+}
+
+/// The start of what was sent, if it's text.
+fn body_text(request: &ICoreWebView2WebResourceRequest) -> Option<String> {
+    unsafe {
+        let stream = request.Content().ok()?;
+        let mut buf = vec![0u8; crate::requests::MAX_BODY];
+        let mut len = 0usize;
+        while len < buf.len() {
+            let mut got = 0u32;
+            let r = stream.Read(buf[len..].as_mut_ptr().cast(), (buf.len() - len) as u32, Some(&mut got));
+            if r.is_err() || got == 0 {
+                break;
+            }
+            len += got as usize;
+        }
+        buf.truncate(len);
+        String::from_utf8(buf).ok().filter(|s| !s.is_empty())
+    }
+}
+
+/// Responses come with the request that got them. The recon panel needs the page's own headers
+/// even if it's opened later, so those are always kept; the rest only while the log is open.
+pub fn watch_requests(webview: &WebView, tab: u64, log: crate::requests::Shared) {
+    let handler = WebResourceResponseReceivedEventHandler::create(Box::new(move |_, args| {
+        let Some(args) = args else { return Ok(()) };
+        unsafe {
+            let request = args.Request()?;
+            let url = text(|p| request.Uri(p));
+            if !url.starts_with("http") || crate::pages::is_internal(&url) {
+                return Ok(());
+            }
+            let headers = request.Headers()?;
+            let page = text(|p| headers.GetHeader(w!("Accept"), p)).starts_with("text/html");
+            if !page && !log.borrow().recording {
+                return Ok(());
+            }
+            let response = args.Response()?;
+            let mut status = 0;
+            response.StatusCode(&mut status)?;
+            let got = response.Headers()?;
+            let e = crate::requests::Entry {
+                tab,
+                method: text(|p| request.Method(p)),
+                url,
+                request: header_list(headers.GetIterator()),
+                body: body_text(&request),
+                status: status.max(0) as u32,
+                mime: text(|p| got.GetHeader(w!("Content-Type"), p)),
+                response: header_list(got.GetIterator()),
+                ..Default::default()
+            };
+            let mut l = log.borrow_mut();
+            if page {
+                l.pages.push_back(e.clone());
+                if l.pages.len() > 40 {
+                    l.pages.pop_front();
+                }
+            }
+            if l.recording {
+                l.add(e);
+            }
+        }
+        Ok(())
+    }));
+    let mut token = 0i64;
+    unsafe {
+        if let Ok(c2) = webview.webview().cast::<ICoreWebView2_2>() {
+            let _ = c2.add_WebResourceResponseReceived(&handler, &mut token);
+        }
+    }
+}
+
+/// The Windows side of the recon panel (see lin::recon). Sends nothing to the site.
+pub fn recon(webview: &WebView, tab: u64, proxied: bool, log: crate::requests::Shared, proxy: EventLoopProxy<UserEvent>) {
+    use crate::recon::{Cookie, Data};
+    let core: ICoreWebView2 = webview.webview();
+    let url = text(|p| unsafe { core.Source(p) });
+    let mut data = Data { url: url.clone(), proxied, ..Default::default() };
+    let bare = |u: &str| u.split('#').next().unwrap_or("").to_string();
+    if let Some(e) = log.borrow().pages.iter().rev().find(|e| e.tab == tab && bare(&e.url) == bare(&url)) {
+        data.status = e.status;
+        data.headers = e.response.clone();
+    }
+
+    // Last: the page itself.
+    let page_core = core.clone();
+    let finish = move |mut data: Data| {
+        let handler = ExecuteScriptCompletedHandler::create(Box::new(move |_, json| {
+            data.page = serde_json::from_str(&json).unwrap_or_default();
+            let _ = proxy.send_event(UserEvent::Recon { tab, data: Box::new(data) });
+            Ok(())
+        }));
+        let _ = unsafe { page_core.ExecuteScript(&HSTRING::from(crate::recon::SCRIPT), &handler) };
+    };
+    // Before that: the cookies.
+    let (jar_core, page) = (core.clone(), url.clone());
+    let cookies = move |mut data: Data| {
+        let jar = unsafe { jar_core.cast::<ICoreWebView2_2>().and_then(|c| c.CookieManager()) };
+        let Ok(jar) = jar else { return finish(data) };
+        let handler = GetCookiesCompletedHandler::create(Box::new(move |_, list| {
+            if let Some(list) = list {
+                let mut n = 0;
+                unsafe { list.Count(&mut n)? };
+                for i in 0..n.min(100) {
+                    let c = unsafe { list.GetValueAtIndex(i)? };
+                    let mut same = COREWEBVIEW2_COOKIE_SAME_SITE_KIND::default();
+                    unsafe { c.SameSite(&mut same)? };
+                    data.cookies.push(Cookie {
+                        name: text(|p| unsafe { c.Name(p) }),
+                        domain: text(|p| unsafe { c.Domain(p) }),
+                        secure: flag(|b| unsafe { c.IsSecure(b) }),
+                        http_only: flag(|b| unsafe { c.IsHttpOnly(b) }),
+                        same_site: match same {
+                            COREWEBVIEW2_COOKIE_SAME_SITE_KIND_STRICT => "Strict",
+                            COREWEBVIEW2_COOKIE_SAME_SITE_KIND_LAX => "Lax",
+                            _ => "None",
+                        }
+                        .into(),
+                        persistent: !flag(|b| unsafe { c.IsSession(b) }),
+                    });
+                }
+            }
+            finish(data);
+            Ok(())
+        }));
+        let _ = unsafe { jar.GetCookies(&HSTRING::from(page), &handler) };
+    };
+    // First: the certificate, which only the developer tools interface gives out.
+    let origin = crate::permissions::site_of(&url).filter(|o| o.starts_with("https:"));
+    let Some(origin) = origin else { return cookies(data) };
+    let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |_, json| {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        let v: serde_json::Value = serde_json::from_str(&json).unwrap_or_default();
+        let der = v["tableNames"][0].as_str().and_then(|s| STANDARD.decode(s).ok());
+        data.cert = der.and_then(|d| crate::der::describe(&d, crate::storage::now_secs() as i64));
+        cookies(data);
+        Ok(())
+    }));
+    let ask = serde_json::json!({ "origin": origin }).to_string();
+    let _ = unsafe { core.CallDevToolsProtocolMethod(w!("Network.getCertificate"), &HSTRING::from(ask), &handler) };
+}
+
+/// Accept whatever certificate the testing proxy presents. Only for tabs that go through a proxy
+/// on this computer (Settings::proxy_trusted), in a browser process that has no other tabs.
+pub fn trust_proxy(webview: &WebView) {
+    let handler = ServerCertificateErrorDetectedEventHandler::create(Box::new(|_, args| {
+        if let Some(a) = args {
+            unsafe { a.SetAction(COREWEBVIEW2_SERVER_CERTIFICATE_ERROR_ACTION_ALWAYS_ALLOW)? };
+        }
+        Ok(())
+    }));
+    let mut token = 0i64;
+    unsafe {
+        if let Ok(c14) = webview.webview().cast::<ICoreWebView2_14>() {
+            let _ = c14.add_ServerCertificateErrorDetected(&handler, &mut token);
+        }
+    }
+}
+
+pub fn copy_text(s: &str) {
+    use windows::Win32::Foundation::{GlobalFree, HANDLE};
+    use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
+    use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
+    const CF_UNICODETEXT: u32 = 13;
+    let wide: Vec<u16> = s.replace('\0', "").encode_utf16().chain([0]).collect();
+    unsafe {
+        // Another program can be holding the clipboard for a moment.
+        if !(0..5).any(|i| {
+            std::thread::sleep(std::time::Duration::from_millis(i * 10));
+            OpenClipboard(None).is_ok()
+        }) {
+            return;
+        }
+        let _ = EmptyClipboard();
+        if let Ok(mem) = GlobalAlloc(GMEM_MOVEABLE, wide.len() * 2) {
+            let to = GlobalLock(mem) as *mut u16;
+            let ok = !to.is_null() && {
+                std::ptr::copy_nonoverlapping(wide.as_ptr(), to, wide.len());
+                let _ = GlobalUnlock(mem);
+                SetClipboardData(CF_UNICODETEXT, Some(HANDLE(mem.0))).is_ok()
+            };
+            // Once it's on the clipboard, Windows owns the memory.
+            if !ok {
+                let _ = GlobalFree(Some(mem));
+            }
+        }
+        let _ = CloseClipboard();
+    }
 }

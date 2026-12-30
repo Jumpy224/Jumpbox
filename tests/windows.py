@@ -1,0 +1,307 @@
+#!/usr/bin/env python3
+"""Uses the real program on Windows, through WebView2's debugging port, against local test sites.
+
+    pip install websocket-client; python tests/windows.py target/release/jumpbox.exe
+
+Run it where there's no Jumpbox profile you care about: it uses the normal one.
+"""
+import http.client
+import http.server
+import itertools
+import json
+import os
+import pathlib
+import ssl
+import subprocess
+import sys
+import threading
+import time
+import urllib.parse
+import urllib.request
+
+import websocket  # websocket-client
+
+DATA = pathlib.Path(os.environ["APPDATA"]) / "Jumpbox"
+SITE = "http://127.0.0.1:8099"
+failed, seen, through = [], [], []
+
+PAGE = b"""<!doctype html><title>test</title><h1>test</h1><script>
+document.cookie='page='+Math.random()+';path=/';let said='';
+const say=t=>{said=t};
+const place=()=>navigator.geolocation.getCurrentPosition(()=>say('place ok'),e=>say('place no '+e.code),{timeout:8000});
+const paste=()=>navigator.clipboard.readText().then(()=>say('paste ok'),e=>say('paste '+e.name));
+const post=()=>fetch('/api?x=1',{method:'POST',headers:{'X-Test':"it's"},body:'{"a":1}'}).then(r=>say('post '+r.status));
+</script>"""
+
+
+class Site(http.server.BaseHTTPRequestHandler):
+    def answer(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
+        seen.append({"path": self.path, "method": self.command, "cookie": self.headers.get("Cookie", ""), "test": self.headers.get("X-Test"), "body": body})
+        page = self.path.split("?")[0] != "/api"
+        out = PAGE if page else b"{}"
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html" if page else "application/json")
+        self.send_header("Content-Length", str(len(out)))
+        self.send_header("X-Powered-By", "PHP/7.4.3")
+        if page and "sid=" not in self.headers.get("Cookie", ""):
+            self.send_header("Set-Cookie", f"sid={len(seen)}; Path=/; HttpOnly; Max-Age=9999")
+        self.end_headers()
+        self.wfile.write(out)
+
+    do_GET = do_POST = answer
+
+    def log_message(self, *a):
+        pass
+
+
+class Forward(http.server.BaseHTTPRequestHandler):
+    """Stands in for Burp: passes plain requests on, and opens https with its own certificate."""
+
+    def do_GET(self):
+        through.append(self.path)
+        url = urllib.parse.urlparse(self.path)
+        if url.port != 8099:
+            return self.send_error(502)
+        c = http.client.HTTPConnection("127.0.0.1", 8099)
+        c.request("GET", url.path, headers={k: v for k, v in self.headers.items() if k.lower() != "proxy-connection"})
+        r = c.getresponse()
+        body = r.read()
+        self.send_response(r.status)
+        for k, v in r.getheaders():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_CONNECT(self):
+        through.append(self.path)
+        if not self.path.startswith("secret.example"):
+            return self.send_error(502)
+        self.send_response(200)
+        self.end_headers()
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain("c.pem", "k.pem")
+        try:
+            s = ctx.wrap_socket(self.connection, server_side=True)
+            s.recv(65536)
+            s.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 28\r\nConnection: close\r\n\r\n<title>opened by us</title>\n")
+            s.close()
+        except OSError:
+            pass
+        self.close_connection = True
+
+    def log_message(self, *a):
+        pass
+
+
+def check(what, ok, detail=""):
+    print(("ok    " if ok else "FAIL  ") + what + (f"   {detail}" if not ok else ""), flush=True)
+    if not ok:
+        failed.append(what)
+
+
+def until(f, within=20):
+    end = time.time() + within
+    while True:
+        try:
+            r = f()
+        except Exception as e:  # pages come and go while we look
+            r = None
+            until.why = e
+        if r or time.time() > end:
+            return r
+        time.sleep(.25)
+
+
+def pages():
+    """Every page in every browser process: one for everyday tabs, one for each session."""
+    for f in DATA.rglob("DevToolsActivePort"):
+        try:
+            port = f.read_text().split()[0]
+            yield from json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/json", timeout=2))
+        except (OSError, IndexError, ValueError):
+            pass
+
+
+ids = itertools.count(1)
+
+
+def run(page, js):
+    w = websocket.create_connection(page["webSocketDebuggerUrl"], timeout=15, suppress_origin=True)
+    try:
+        n = next(ids)
+        w.send(json.dumps({"id": n, "method": "Runtime.evaluate", "params": {"expression": js, "returnByValue": True, "awaitPromise": True, "userGesture": True}}))
+        while True:
+            m = json.loads(w.recv())
+            if m.get("id") == n:
+                return m["result"]["result"].get("value")
+    finally:
+        w.close()
+
+
+def ui(name):
+    return until(lambda: next((p for p in pages() if p["url"].startswith(f"http://jumpbox.{name}/")), None))
+
+
+def tab(path, session=None):
+    """The tab showing `path`; with session True/False, one in an isolated session or not."""
+    for f in DATA.rglob("DevToolsActivePort"):
+        isolated = "sessions" in f.parts
+        if session is not None and session != isolated:
+            continue
+        try:
+            port = f.read_text().split()[0]
+            for p in json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/json", timeout=2)):
+                if p["url"].startswith(path):
+                    return p
+        except (OSError, IndexError, ValueError):
+            pass
+
+
+def chrome(js):
+    return run(ui("chrome"), js)
+
+
+def command(id):
+    """Through the command palette, like someone typing it."""
+    chrome("send({cmd:'key',k:'C-k'})")
+    p = ui("palette")
+    time.sleep(.5)
+    run(p, f"send({{cmd:'run',id:{json.dumps(id)}}})")
+    time.sleep(1)
+
+
+def go(url):
+    chrome(f"send({{cmd:'navigate',input:{json.dumps(url)}}})")
+
+
+def asked():
+    return chrome("document.body.classList.contains('ask') ? document.getElementById('askt').textContent : ''")
+
+
+def answer(which):
+    time.sleep(1)  # it ignores clicks at first
+    chrome(f"document.querySelector('#ask [data-answer={which}]').click()")
+
+
+def said():
+    return run(tab(SITE), "said")
+
+
+def permissions():
+    go(SITE + "/")
+    until(lambda: tab(SITE) and run(tab(SITE), "document.title") == "test")
+    check("a page loads", any(r["path"] == "/" for r in seen))
+    run(tab(SITE), "place()")
+    q = until(asked)
+    check("a site has to ask for the location", q == SITE + " wants to know your location", q)
+    answer("block")
+    check("blocking refuses it", until(lambda: said() == "place no 1"), said())
+    check("and the question goes away", until(lambda: not asked()))
+    run(tab(SITE), "said='';place()")
+    check("it can't ask again", until(lambda: said() == "place no 1") and not asked())
+    run(tab(SITE), "paste()")
+    q = until(asked)
+    check("and for the clipboard", q == SITE + " wants to read what you've copied", q)
+    answer("block")
+    check("which can be refused too", until(lambda: said() == "paste NotAllowedError"), said())
+
+
+def requests():
+    command("main:requests")
+    side = ui("sidebar")
+    run(tab(SITE), "location.reload()")
+    time.sleep(2)
+    run(tab(SITE), "post()")
+    row = "[...document.querySelectorAll('.rq')].find(r=>r.textContent.includes('POST'))"
+    check("the request log fills up", until(lambda: run(side, f"!!{row}")), run(side, "document.body.innerText"))
+    run(side, f"{row}.click()")
+    check("it shows what was sent", until(lambda: '{"a":1}' in run(side, "document.querySelector('.rqd').textContent")), run(side, "document.body.innerText"))
+    run(side, "document.querySelector('[data-copy=\"0\"]').click()")
+    time.sleep(1)
+    curl = subprocess.run(["powershell", "-command", "Get-Clipboard -Raw"], capture_output=True, text=True).stdout.replace("\r", "").strip()
+    check("it copies as curl", curl.startswith(f"curl '{SITE}/api?x=1'") and "sid=" not in curl, curl)
+    run(side, "document.querySelector('[data-copy=\"1\"]').click()")
+    time.sleep(1)
+    curl = subprocess.run(["powershell", "-command", "Get-Clipboard -Raw"], capture_output=True, text=True).stdout.replace("\r", "").strip()
+    check("with cookies if asked", "sid=" in curl, curl)
+    before = len(seen)
+    subprocess.run([r"C:\Program Files\Git\bin\bash.exe", "-c", curl], capture_output=True, timeout=30)
+    r = seen[-1] if len(seen) > before else {}
+    check("and the command does the same thing", (r.get("method"), r.get("body"), r.get("test")) == ("POST", '{"a":1}', "it's") and "sid=" in r.get("cookie", ""), f"{r} {curl}")
+
+
+def recon():
+    command("main:recon")
+    side = ui("sidebar")
+    text = lambda: run(side, "document.getElementById('content').textContent")
+    check("recon reads the headers", until(lambda: "PHP/7.4.3" in text() and "No Content-Security-Policy" in text()), text())
+    check("and the cookies", "HttpOnly" in text() and "page" in text(), text())
+    go("https://example.com/")
+    check("and the certificate", until(lambda: "Certificate" in text() and "days left" in text() and "example.com" in text(), 30), text())
+    go(SITE + "/")
+    until(lambda: tab(SITE))
+
+
+def sessions():
+    normal = until(lambda: run(tab(SITE, False), "document.cookie"))
+    tab_id = chrome("document.querySelector('.tab.active').dataset.id")
+    command(f"tab:isolate:{tab_id}")
+    until(lambda: tab(SITE, True) and run(tab(SITE, True), "document.title") == "test", 30)
+    own = run(tab(SITE, True), "document.cookie") if tab(SITE, True) else None
+    check("an isolated tab opens", own is not None, str(until.__dict__))
+    check("with its own cookies", own and own != normal, f"{own} {normal}")
+    sid = [r["cookie"] for r in seen][-1]
+    check("and starts signed out", "sid=" not in sid, sid)
+
+
+def proxy():
+    threading.Thread(target=(fwd := http.server.ThreadingHTTPServer(("127.0.0.1", 8080), Forward)).serve_forever, daemon=True).start()
+    before = len(seen)
+    chrome("send({cmd:'proxy'})")
+    check("turning the proxy on sends the isolated tab through it", until(lambda: any("8099" in p for p in through), 40), str(through))
+    check("it comes back by itself, still signed in", until(lambda: "sid=" in seen[-1]["cookie"] and len(seen) > before), str(seen[before:]))
+    go("https://secret.example/")
+    check("it accepts a certificate from a proxy on this computer", until(lambda: run(tab("https://secret.example", True), "document.title") == "opened by us"), str(through[-5:]))
+    n = len(through)
+    # The everyday tab carries on without it.
+    run(tab(SITE, False), "fetch('/api?everyday')")
+    time.sleep(2)
+    check("everyday tabs don't use it", not any("everyday" in p for p in through[n:]) and any("everyday" in r["path"] for r in seen))
+    fwd.shutdown()
+    fwd.server_close()
+    before = len(seen)
+    go(SITE + "/direct")
+    time.sleep(5)
+    check("with the proxy gone, nothing goes direct", not any(r["path"] == "/direct" for r in seen[before:]), str(seen[before:]))
+    chrome("send({cmd:'proxy'})")
+    check("turning it off connects directly again", until(lambda: any(r["path"] == "/direct" for r in seen[before:]), 40), str(seen[before:]))
+
+
+def closing():
+    folder = DATA / "sessions"
+    check("the session has its own folder", folder.is_dir() and any(folder.iterdir()))
+    chrome("send({cmd:'key',k:'C-w'})")
+    check("closing its last tab deletes it", until(lambda: not any(folder.iterdir()), 40), str(list(folder.iterdir())))
+
+
+def main():
+    subprocess.run([r"C:\Program Files\Git\usr\bin\openssl.exe", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "30", "-subj", "/CN=not trusted", "-keyout", "k.pem", "-out", "c.pem"], check=True, capture_output=True)
+    threading.Thread(target=http.server.ThreadingHTTPServer(("127.0.0.1", 8099), Site).serve_forever, daemon=True).start()
+    app = subprocess.Popen([sys.argv[1]], env={**os.environ, "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": "--remote-debugging-port=0"})
+    try:
+        check("Jumpbox starts", ui("chrome") is not None)
+        for part in (permissions, requests, recon, sessions, proxy, closing):
+            print("--", part.__name__, flush=True)
+            try:
+                part()
+            except Exception as e:
+                check(f"{part.__name__} runs to the end", False, repr(e))
+        check("Jumpbox is still running", app.poll() is None, str(app.poll()))
+    finally:
+        app.kill()
+    print("\n" + (f"{len(failed)} failed: " + "; ".join(failed) if failed else "all good"))
+    sys.exit(bool(failed))
+
+
+main()
