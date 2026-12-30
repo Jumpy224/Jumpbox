@@ -82,9 +82,11 @@ pub enum UserEvent {
     Title { tab: u64, title: String },
     PageLoad { tab: u64, started: bool, url: String },
     NewWindow { tab: u64, url: String },
-    /// Linux, HTTPS-only: an upgraded page couldn't be reached over https.
-    #[cfg(target_os = "linux")]
+    /// HTTPS-only: an upgraded page couldn't be reached over https.
     HttpsFailed { tab: u64, url: String },
+    /// Windows, HTTPS-only: open this https address instead of the http one just stopped.
+    #[cfg(windows)]
+    Upgrade { tab: u64, url: String },
     /// Linux: the HTTPS-only rules changed; then load this address in this tab.
     #[cfg(target_os = "linux")]
     HttpsReady { result: Result<(), String>, then: Option<(u64, String)> },
@@ -530,6 +532,8 @@ impl App {
         let bounds = rect(0.0, 0.0, w, self.chrome_height());
         let proxy = self.proxy.clone();
         let reg = self.should_register_protocol(false);
+        #[cfg(windows)]
+        let args = self.browser_args(false);
         let b = make_builder(&mut self.ctx, reg, false)
             .with_url(pages::url("chrome"))
             .with_bounds(bounds)
@@ -542,10 +546,16 @@ impl App {
         #[cfg(windows)]
         let b = {
             use wry::WebViewBuilderExtWindows;
-            b.with_browser_accelerator_keys(false).with_default_context_menus(false)
+            b.with_browser_accelerator_keys(false).with_default_context_menus(false).with_additional_browser_args(args.as_str())
         };
         match attach!(self, b) {
             Ok(wv) => {
+                #[cfg(windows)]
+                {
+                    self.session_args.insert(0, args);
+                    self.reopen = None;
+                    win::https_only_ui(&wv, self.shield.clone());
+                }
                 self.place(&wv, (0.0, 0.0, w, self.chrome_height()));
                 #[cfg(target_os = "linux")]
                 lin::use_lean_caches(&wv);
@@ -553,7 +563,10 @@ impl App {
                 win::forget_old_permissions(&wv);
                 self.chrome = Some(wv);
             }
-            Err(e) => eprintln!("jumpbox: failed to create toolbar: {e}"),
+            Err(e) => {
+                eprintln!("jumpbox: failed to create toolbar: {e}");
+                self.try_later();
+            }
         }
     }
 
@@ -572,6 +585,8 @@ impl App {
             use wry::WebViewExtUnix;
             c.webview()
         });
+        #[cfg(windows)]
+        let args = self.browser_args(false);
         let b = make_builder(&mut self.ctx, reg, false)
             .with_url(pages::url("sidebar"))
             .with_bounds(bounds)
@@ -584,7 +599,7 @@ impl App {
         #[cfg(windows)]
         let b = {
             use wry::WebViewBuilderExtWindows;
-            b.with_browser_accelerator_keys(false)
+            b.with_browser_accelerator_keys(false).with_additional_browser_args(args.as_str())
         };
         #[cfg(target_os = "linux")]
         let b = match related {
@@ -599,6 +614,8 @@ impl App {
                 self.place(&wv, (0.0, top, self.sidebar_width(), h - top));
                 #[cfg(target_os = "linux")]
                 self.filter_ui(&wv, 1, true);
+                #[cfg(windows)]
+                win::https_only_ui(&wv, self.shield.clone());
                 self.sidebar = Some(wv);
                 self.notes_sent = false;
                 self.last_sidebar_state.clear();
@@ -622,6 +639,8 @@ impl App {
         let p_ipc = self.proxy.clone();
         let p_title = self.proxy.clone();
         let p_load = self.proxy.clone();
+        #[cfg(windows)]
+        let p_up = self.proxy.clone();
         let load_asks = self.asks.clone();
         let load_log = self.log.clone();
         let p_new = self.proxy.clone();
@@ -647,7 +666,7 @@ impl App {
             (self.should_register_protocol(private), &mut self.ctx)
         };
         #[cfg(windows)]
-        let (reg, args) = (self.should_register_protocol(private), session.map(|_| self.browser_args()));
+        let (reg, args) = (self.should_register_protocol(private), self.browser_args(session.is_some()));
         #[cfg(windows)]
         let ctx = match session {
             Some(s) => {
@@ -689,6 +708,11 @@ impl App {
                     .any(|s| lower.starts_with(s));
                 if web {
                     if let Ok(mut s) = nav_shield.try_borrow_mut() {
+                        #[cfg(windows)]
+                        if let Some(to) = s.upgrade(id, &url) {
+                            let _ = p_up.send_event(UserEvent::Upgrade { tab: id, url: to });
+                            return false;
+                        }
                         s.pending_nav.insert(id, url);
                     }
                     true
@@ -711,9 +735,9 @@ impl App {
             // Not with_clipboard(true): that lets any website read the clipboard unasked.
             .with_back_forward_navigation_gestures(true);
         #[cfg(windows)]
-        if let Some(a) = &args {
+        {
             use wry::WebViewBuilderExtWindows;
-            b = b.with_additional_browser_args(a.as_str());
+            b = b.with_additional_browser_args(args.as_str());
         }
         // Downloads: wry's WebKitGTK handler passes a path where WebKit wants a file:// URI
         // and re-registers on the shared context for every tab, so Linux uses lin.rs instead.
@@ -759,12 +783,10 @@ impl App {
                 #[cfg(windows)]
                 {
                     self.reopen = None;
-                    if let (Some(s), Some(a)) = (session, args) {
-                        self.session_args.insert(s, a);
-                    }
+                    self.session_args.insert(session.unwrap_or(0), args);
                     self.shield.borrow_mut().set_bypass(id, proxied);
-                    let blocking = self.shield.borrow().enabled && !proxied;
-                    win::install_hooks(&wv, id, self.shield.clone(), self.proxy.clone(), blocking);
+                    win::install_hooks(&wv, id, self.shield.clone(), self.log.clone(), self.proxy.clone());
+                    win::watch_https_failures(&wv, id, self.shield.clone(), self.proxy.clone());
                     win::watch_permissions(&wv, id, self.asks.clone());
                     if self.settings().testing_tools {
                         win::watch_requests(&wv, id, self.log.clone());
@@ -786,12 +808,8 @@ impl App {
             }
             Err(e) => {
                 eprintln!("jumpbox: failed to create tab: {e}");
-                // Windows: an isolated session can't restart with other proxy settings until
-                // its old browser process has gone. Never opened without them instead.
-                if cfg!(windows) && session.is_some() && idx == self.active {
-                    let tries = self.reopen.map_or(0, |(_, n)| n) + 1;
-                    let wait = if tries < 40 { 250 } else { 3000 };
-                    self.reopen = Some((Instant::now() + Duration::from_millis(wait), tries));
+                if idx == self.active {
+                    self.try_later();
                 }
             }
         }
@@ -1727,7 +1745,7 @@ impl App {
             let text = format!("Proxy ({})", self.settings().proxy_url.trim_start_matches("http://"));
             let _ = menu.append(&CheckMenuItem::with_id("main:proxy", text, true, self.settings().proxy_active(), None));
         }
-        if isolate::FULL {
+        {
             let levels = Submenu::new("Security level", true);
             for l in isolate::LEVELS {
                 let text = l[..1].to_uppercase() + &l[1..];
@@ -1945,10 +1963,10 @@ impl App {
     fn sync_blocking(&self) {
         #[cfg(windows)]
         {
-            let on = self.shield.borrow().enabled;
             for t in &self.tabs {
                 if let Some(wv) = &t.webview {
-                    win::set_blocking(wv, on && !self.proxied(t));
+                    let on = self.shield.borrow().wants_requests(t.id) || self.log.borrow().recording;
+                    win::set_blocking(wv, on);
                 }
             }
         }
@@ -2084,11 +2102,10 @@ impl App {
                 }
             }
         }
-        #[cfg(target_os = "linux")]
         if old.https_only != s.https_only {
             self.sync_https(None);
         }
-        let route = |s: &Settings| (s.proxy_active(), s.proxy_url.clone(), s.proxy_everywhere(), s.proxy_trust);
+        let route = |s: &Settings| (s.proxy_active(), s.proxy_url.clone(), s.proxy_everywhere(), s.proxy_trust, cfg!(windows) && s.third_party_cookies);
         if route(&old) != route(&s) {
             self.sync_proxy();
         }
@@ -2853,8 +2870,25 @@ impl App {
         self.last_flush = Instant::now();
     }
 
-    /// Windows: try again to open the tab on screen (see `create_tab_webview`).
+    /// Windows: a browser process can't restart with other settings until the old one has gone.
+    /// Never opened without them instead.
+    fn try_later(&mut self) {
+        if cfg!(windows) {
+            let tries = self.reopen.map_or(0, |(_, n)| n) + 1;
+            let wait = if tries < 40 { 250 } else { 3000 };
+            self.reopen = Some((Instant::now() + Duration::from_millis(wait), tries));
+        }
+    }
+
+    /// Windows: open what should be on screen but isn't.
     fn retry_open(&mut self) {
+        if self.chrome.is_none() {
+            self.create_chrome();
+            if self.chrome.is_none() {
+                return;
+            }
+        }
+        self.layout(); // brings back the sidebar
         if self.active_tab().is_some_and(|t| t.webview.is_none()) {
             self.activate(self.active);
         } else {
@@ -2935,7 +2969,12 @@ impl App {
             UserEvent::TabIpc { tab, uri, body } => return self.on_tab_ipc(tab, &uri, &body),
             UserEvent::Title { tab, title } => self.on_title(tab, title),
             UserEvent::PageLoad { tab, started, url } => self.on_page_load(tab, started, url),
-            #[cfg(target_os = "linux")]
+            #[cfg(windows)]
+            UserEvent::Upgrade { tab, url } => {
+                if let Some(wv) = self.tab_idx(tab).and_then(|i| self.tabs[i].webview.as_ref()) {
+                    let _ = wv.load_url(&url);
+                }
+            }
             UserEvent::HttpsFailed { tab, url } => {
                 if let Some(wv) = self.tab_idx(tab).and_then(|i| self.tabs[i].webview.as_ref()) {
                     let _ = wv.load_url(&format!("{}?u={}", pages::url("insecure"), shared::encode_query(&url)));
@@ -3216,6 +3255,11 @@ fn main() {
     app.create_chrome();
     if app.settings().sidebar_open {
         app.ensure_sidebar();
+    }
+
+    #[cfg(windows)]
+    {
+        app.shield.borrow_mut().https_only = app.settings().https_only;
     }
 
     // Rules and proxy must be in place before any page loads.

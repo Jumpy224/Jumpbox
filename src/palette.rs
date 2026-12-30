@@ -68,6 +68,8 @@ impl App {
             use wry::WebViewExtUnix;
             c.webview()
         });
+        #[cfg(windows)]
+        let args = self.browser_args(false);
         let b = make_builder(&mut self.ctx, reg, false)
             .with_url(pages::url("palette"))
             .with_bounds(rect(geom.0, geom.1, geom.2, geom.3))
@@ -80,7 +82,7 @@ impl App {
         #[cfg(windows)]
         let b = {
             use wry::WebViewBuilderExtWindows;
-            b.with_browser_accelerator_keys(false).with_default_context_menus(false)
+            b.with_browser_accelerator_keys(false).with_default_context_menus(false).with_additional_browser_args(args.as_str())
         };
         #[cfg(target_os = "linux")]
         let b = match related {
@@ -95,6 +97,8 @@ impl App {
                 self.place(&wv, geom);
                 #[cfg(target_os = "linux")]
                 self.filter_ui(&wv, 2, true);
+                #[cfg(windows)]
+                crate::win::https_only_ui(&wv, self.shield.clone());
                 let _ = wv.focus();
                 self.palette.view = Some(wv);
             }
@@ -144,7 +148,7 @@ impl App {
             add(format!("tab:new:{id}"), &format!("New tab in {}", x.name), "");
             add(format!("tab:session_rename:{id}"), &format!("Rename session: {}", x.name), "");
         }
-        if crate::isolate::FULL {
+        {
             for l in crate::isolate::LEVELS.iter().filter(|l| **l != s.level()) {
                 add(format!("main:level_{l}"), &format!("Security level: {}{}", l[..1].to_uppercase(), &l[1..]), "");
             }

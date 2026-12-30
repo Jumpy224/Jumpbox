@@ -14,7 +14,7 @@ use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
     take_pwstr, CallDevToolsProtocolMethodCompletedHandler, ContainsFullScreenElementChangedEventHandler,
     ExecuteScriptCompletedHandler, GetCookiesCompletedHandler, GetNonDefaultPermissionSettingsCompletedHandler,
-    PermissionRequestedEventHandler, ServerCertificateErrorDetectedEventHandler, SetPermissionStateCompletedHandler,
+    NavigationCompletedEventHandler, PermissionRequestedEventHandler, ServerCertificateErrorDetectedEventHandler, SetPermissionStateCompletedHandler,
     TrySuspendCompletedHandler, WebResourceRequestedEventHandler, WebResourceResponseReceivedEventHandler,
 };
 use windows::core::{w, Interface, BOOL, HSTRING, PWSTR};
@@ -24,13 +24,14 @@ pub fn install_hooks(
     webview: &WebView,
     tab: u64,
     shield: Rc<RefCell<Shield>>,
+    log: crate::requests::Shared,
     proxy: EventLoopProxy<UserEvent>,
-    blocking: bool,
 ) {
     unsafe {
-        if let Err(e) = install_blocker(webview, tab, shield, proxy.clone()) {
+        let on = shield.borrow().wants_requests(tab) || log.borrow().recording;
+        if let Err(e) = install_blocker(webview, tab, shield, log, proxy.clone()) {
             eprintln!("jumpbox: could not install request blocker: {e}");
-        } else if blocking {
+        } else if on {
             set_blocking(webview, true);
         }
         if let Err(e) = install_fullscreen(webview, tab, proxy) {
@@ -60,6 +61,7 @@ unsafe fn install_blocker(
     webview: &WebView,
     tab: u64,
     shield: Rc<RefCell<Shield>>,
+    log: crate::requests::Shared,
     proxy: EventLoopProxy<UserEvent>,
 ) -> windows::core::Result<()> {
     let core: ICoreWebView2 = webview.webview();
@@ -84,8 +86,28 @@ unsafe fn install_blocker(
             let Ok(mut sh) = shield.try_borrow_mut() else {
                 return Ok(());
             };
-            if sh.bypassed(tab) {
+            if send_secure(&env, &args, &sh, &uri)? {
                 return Ok(());
+            }
+            // WebView2 only reports answers. Noting requests here gives the log its timing, and
+            // the ones that never get an answer.
+            let note = |error: &str| -> windows::core::Result<()> {
+                if log.borrow().recording {
+                    let e = crate::requests::Entry {
+                        tab,
+                        method: text(|p| request.Method(p)),
+                        url: uri.clone(),
+                        request: header_list(request.Headers()?.GetIterator()),
+                        error: error.into(),
+                        started: Some(std::time::Instant::now()),
+                        ..Default::default()
+                    };
+                    log.borrow_mut().add(e);
+                }
+                Ok(())
+            };
+            if sh.bypassed(tab) {
+                return note("");
             }
 
             // Top-level page loads are never blocked (the user asked for that page);
@@ -96,7 +118,7 @@ unsafe fn install_blocker(
                 sh.pending_nav.remove(&tab);
                 sh.reset_tab(tab);
                 let _ = proxy.send_event(UserEvent::Blocked(tab));
-                return Ok(());
+                return note("");
             }
 
             let mut src = PWSTR::null();
@@ -108,6 +130,9 @@ unsafe fn install_blocker(
                 args.SetResponse(&response)?;
                 sh.record_block(tab);
                 let _ = proxy.send_event(UserEvent::Blocked(tab));
+                note("Blocked by the ad blocker")?;
+            } else {
+                note("")?;
             }
         }
         Ok(())
@@ -133,11 +158,15 @@ unsafe fn install_fullscreen(webview: &WebView, tab: u64, proxy: EventLoopProxy<
     Ok(())
 }
 
-/// Route every request through the blocker (or stop doing so). With the filter removed
+/// Route every request through `install_blocker` (or stop doing so). With the filter removed
 /// WebView2 doesn't call into the browser process at all, so a disabled blocker costs nothing.
 pub fn set_blocking(webview: &WebView, on: bool) {
     let core: ICoreWebView2 = webview.webview();
     unsafe {
+        // Filters add up, so start from none.
+        if on {
+            set_blocking(webview, false);
+        }
         // Newer runtimes only report iframe / worker requests when asked explicitly.
         if let Ok(core22) = core.cast::<ICoreWebView2_22>() {
             let kinds = COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL;
@@ -369,7 +398,7 @@ pub fn watch_requests(webview: &WebView, tab: u64, log: crate::requests::Shared)
                 }
             }
             if l.recording {
-                l.add(e);
+                l.answered(e);
             }
         }
         Ok(())
@@ -497,5 +526,68 @@ pub fn copy_text(s: &str) {
             }
         }
         let _ = CloseClipboard();
+    }
+}
+
+// ---------------------------------------------------------------- HTTPS-only
+
+/// Anything else on a page (pictures, scripts, frames): answered with a redirect to https before
+/// it's sent. If the engine won't follow it, the request fails, which is the safe way round.
+unsafe fn send_secure(
+    env: &ICoreWebView2Environment,
+    args: &ICoreWebView2WebResourceRequestedEventArgs,
+    sh: &Shield,
+    uri: &str,
+) -> windows::core::Result<bool> {
+    let Some(to) = Some(uri).filter(|_| sh.https_only).and_then(|u| crate::isolate::upgraded(u, &sh.http_allowed)) else {
+        return Ok(false);
+    };
+    let headers = HSTRING::from(format!("Location: {to}\r\nAccess-Control-Allow-Origin: *"));
+    let response = env.CreateWebResourceResponse(None, 307, w!("HTTPS-only"), &headers)?;
+    args.SetResponse(&response)?;
+    Ok(true)
+}
+
+/// The toolbar, sidebar and palette fetch site icons, so HTTPS-only covers them too.
+pub fn https_only_ui(webview: &WebView, shield: Rc<RefCell<Shield>>) {
+    let env: ICoreWebView2Environment = webview.environment();
+    let handler = WebResourceRequestedEventHandler::create(Box::new(move |_, args| {
+        if let (Some(args), Ok(sh)) = (args, shield.try_borrow()) {
+            unsafe {
+                let request = args.Request()?;
+                let uri = text(|p| request.Uri(p));
+                send_secure(&env, &args, &sh, &uri)?;
+            }
+        }
+        Ok(())
+    }));
+    let mut token = 0i64;
+    unsafe {
+        let core = webview.webview();
+        let _ = core.add_WebResourceRequested(&handler, &mut token);
+        let _ = core.AddWebResourceRequestedFilter(w!("http://*"), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_IMAGE);
+    }
+}
+
+/// When a page that was upgraded from http can't be reached securely, show the warning page
+/// instead of the engine's error.
+pub fn watch_https_failures(webview: &WebView, tab: u64, shield: Rc<RefCell<Shield>>, proxy: EventLoopProxy<UserEvent>) {
+    let handler = NavigationCompletedEventHandler::create(Box::new(move |_, args| {
+        let (Some(args), Ok(mut sh)) = (args, shield.try_borrow_mut()) else { return Ok(()) };
+        let mut why = COREWEBVIEW2_WEB_ERROR_STATUS::default();
+        unsafe { args.WebErrorStatus(&mut why)? };
+        let ok = flag(|b| unsafe { args.IsSuccess(b) });
+        // Stopped by us (the http attempt), the user or another page isn't a failure.
+        if !ok && why == COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED {
+            return Ok(());
+        }
+        if let Some(url) = sh.upgrade_ended(tab, ok) {
+            let _ = proxy.send_event(UserEvent::HttpsFailed { tab, url });
+        }
+        Ok(())
+    }));
+    let mut token = 0i64;
+    if let Err(e) = unsafe { webview.webview().add_NavigationCompleted(&handler, &mut token) } {
+        eprintln!("jumpbox: could not watch page loads: {e}");
     }
 }

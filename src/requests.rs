@@ -27,6 +27,8 @@ pub struct Entry {
     pub mime: String,
     pub ms: Option<u64>,
     pub error: String,
+    /// Windows: when it was sent.
+    pub started: Option<std::time::Instant>,
 }
 
 #[derive(Default)]
@@ -88,6 +90,21 @@ impl Log {
             f(e);
             self.touch();
         }
+    }
+
+    /// Windows: the answer to a request logged earlier, or one that wasn't.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub fn answered(&mut self, mut e: Entry) {
+        let same = |o: &&mut Entry| o.tab == e.tab && o.status == 0 && o.error.is_empty() && o.method == e.method && same_page(&o.url, &e.url);
+        let Some(old) = self.entries.iter_mut().find(same) else {
+            self.add(e);
+            return;
+        };
+        e.id = old.id;
+        e.ms = old.started.map(|t| t.elapsed().as_millis() as u64);
+        e.body = e.body.or(old.body.take());
+        *old = e;
+        self.touch();
     }
 
     /// Linux: a page saying what it sent with a request (see ui/watch.js). It can arrive before
@@ -249,6 +266,12 @@ impl App {
                     crate::lin::watch_page(wv, open);
                 }
             }
+            #[cfg(windows)]
+            {
+                drop(log);
+                self.sync_blocking();
+                log = self.log.borrow_mut();
+            }
         }
         if open && std::mem::take(&mut log.due) {
             log.changed = false;
@@ -346,6 +369,18 @@ mod tests {
             l.sent(1, "PUT", u, "x");
         }
         assert_eq!(l.bodies.len(), 50);
+    }
+
+    #[test]
+    fn answers_find_their_request() {
+        let mut l = Log::default();
+        let start = |u: &str| Entry { started: Some(std::time::Instant::now()), ..entry("GET", u) };
+        let answer = |u: &str, status| Entry { status, ..entry("GET", u) };
+        let (a, b) = (l.add(start("https://a.example/")), l.add(start("https://b.example/")));
+        l.answered(answer("https://b.example/", 200));
+        l.answered(answer("https://b.example/", 304)); // one we never saw go out
+        let got: Vec<_> = l.entries.iter().map(|e| (e.id, e.status, e.ms.is_some())).collect();
+        assert_eq!(got, [(a, 0, false), (b, 200, true), (b + 1, 304, false)]);
     }
 
     #[test]

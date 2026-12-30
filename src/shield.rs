@@ -71,11 +71,25 @@ pub struct Shield {
     /// Tabs going through the testing proxy: nothing is blocked or hidden there.
     bypass: HashSet<u64>,
     /// HTTPS-only is on (read by the load-failure handler).
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub https_only: bool,
+    /// Windows, HTTPS-only: hosts the user opened without encryption anyway.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub http_allowed: Vec<String>,
+    /// Windows, HTTPS-only: the http address each tab is trying over https.
+    pub upgrading: HashMap<u64, Upgrading>,
     pub status: String,
     pub rule_count: usize,
     pub updating: bool,
+}
+
+/// See isolate.rs.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub struct Upgrading {
+    pub http: String,
+    pub https: String,
+    pub tries: u32,
+    /// The https address has started to load.
+    pub started: bool,
 }
 
 impl Shield {
@@ -93,6 +107,8 @@ impl Shield {
             pending_nav: HashMap::new(),
             bypass: HashSet::new(),
             https_only: false,
+            http_allowed: Vec::new(),
+            upgrading: HashMap::new(),
             status: "Using built-in rules (filter lists not loaded yet)".into(),
             rule_count: BUILTIN_RULES.lines().filter(|l| !l.trim().is_empty()).count(),
             updating: false,
@@ -151,6 +167,12 @@ impl Shield {
         self.bypass.contains(&tab)
     }
 
+    /// Windows: does this tab need every request shown to us?
+    #[cfg(windows)]
+    pub fn wants_requests(&self, tab: u64) -> bool {
+        self.https_only || (self.enabled && !self.bypass.contains(&tab))
+    }
+
     /// Linux: should this page have the network filter attached?
     #[cfg(target_os = "linux")]
     pub fn wants_filter(&self, tab: u64, page_url: &str) -> bool {
@@ -186,6 +208,7 @@ impl Shield {
         self.exceptions.remove(&tab);
         self.pending_nav.remove(&tab);
         self.bypass.remove(&tab);
+        self.upgrading.remove(&tab);
     }
 
     pub fn blocked_in(&self, tab: u64) -> u32 {

@@ -61,10 +61,13 @@ GitHub builds it on every change and uses it in emulators (`android/test/drive.p
 - Tabs are listed most recent first, so Ctrl+K then Enter flips to the previous tab
 - Created when opened and dropped when closed, so it uses no memory in between
 
-**Security levels** (Linux; Settings → Security, the menu or the palette)
+**Security levels** (Settings → Security, the menu or the palette)
 - Basic: ads and trackers blocked, sites work normally, testing tools hidden
 - Standard (default): the same protection plus the testing tools
 - Strict: HTTPS-only with a warning page, and no third-party cookies
+- On Windows, blocking third-party cookies uses Chromium's own switch, which makes some exceptions
+  (such as after a sign-in redirect). A form sent to an http address is opened over HTTPS without
+  what was typed in it.
 
 **Testing tools**
 - Isolated sessions: tabs with their own cookies and storage. Links stay in the session, logins
@@ -78,8 +81,8 @@ GitHub builds it on every change and uses it in emulators (`android/test/drive.p
   Passive: it only reads what was already loaded, and never records cookie values.
 - Proxy switch for Burp, ZAP or mitmproxy: isolated tabs only by default. If the proxy isn't
   running, those tabs fail rather than connect directly. Certificates are only accepted from a
-  proxy on this computer. Ad blocking is off in proxied tabs. On Windows only isolated tabs can
-  use it, and switching it reloads them.
+  proxy on this computer. Ad blocking is off in proxied tabs. On Windows,
+  switching it reloads the tabs it applies to.
 - Isolated and proxied tabs aren't added to history.
 
 **Site permissions**
@@ -268,7 +271,6 @@ only `jumpbox://` pages may send privileged commands (settings, clearing data).
   beacons) are blocked too, but WebKit doesn't report them, so they aren't counted.
 - Linux: rules WebKit's content blocker can't express (e.g. `$redirect`, `$removeparam`) are skipped.
 - The Linux find bar shows the number of matches, not which one you're on (WebKit doesn't say).
-- Security levels (HTTPS-only and blocking third-party cookies) aren't available on Windows yet.
 - HTTPS-only leaves local addresses and addresses with a port number alone.
 - No browser extensions, no sync, single window.
 - Rendering speed is the engine's (WebView2 is Chromium-based); Jumpbox's job is to keep

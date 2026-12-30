@@ -164,22 +164,22 @@
       <div class="addrow"><input id="ah" placeholder="example.com"><button class="btn" id="addallow">${icon('plus')} Add site</button></div>
     </div></section>
 
-    <section id="security"><h2>Security</h2>${D.countsAll ? '' : `
+    <section id="security"><h2>Security</h2>
     <div class="levels">${[
       ['basic', 'Basic', 'For everyday browsing. Ads and trackers are blocked, and sites work normally. Testing tools are hidden.'],
       ['standard', 'Standard', 'The same protection as Basic, plus the testing tools: proxy switch, isolated sessions, recon and the request log.'],
       ['strict', 'Strict', 'Only loads sites over HTTPS and blocks third-party cookies. Some sign-ins and embedded apps, such as Teams, may break.'],
-    ].map(([v, n, d]) => `<button class="level ${D.level === v ? 'on' : ''}" data-level="${v}"><b>${n}</b><span>${d}</span></button>`).join('')}</div>`}
-    <div class="card">${D.countsAll ? '' : `
+    ].map(([v, n, d]) => `<button class="level ${D.level === v ? 'on' : ''}" data-level="${v}"><b>${n}</b><span>${d}</span></button>`).join('')}</div>
+    <div class="card">
       ${D.level === 'custom' ? '<div class="note">Custom: your settings below don\'t match a level. Pick one above to reset them.</div>' : ''}
       ${item('HTTPS-only', 'Upgrades http links and warns before opening a site without encryption. Local addresses and addresses with a port number are left alone.', sw('https_only', s.https_only))}
-      ${item('Allow third-party cookies', 'Needed by embedded apps like SharePoint inside Teams and some sign-in pages. Turning it off blocks more cross-site tracking.', sw('third_party_cookies', s.third_party_cookies))}`}
+      ${item('Allow third-party cookies', 'Needed by embedded apps like SharePoint inside Teams and some sign-in pages. Turning it off blocks more cross-site tracking.' + (D.countsAll ? ' Changing this reloads your tabs and signs you out in private ones.' : ''), sw('third_party_cookies', s.third_party_cookies))}
       ${item('Show testing tools', 'Proxy switch in the toolbar, isolated sessions, recon and the request log', sw('testing_tools', s.testing_tools))}
     </div>
     ${s.testing_tools ? `<h2 style="margin-top:18px">Proxy (Burp, ZAP, mitmproxy)</h2><div class="card">
-      ${item('Use the proxy', 'Also the Proxy button in the toolbar. Ad blocking is off in proxied tabs so you see all the traffic.' + (D.countsAll ? ' Switching reloads your isolated tabs; other tabs always connect directly.' : ''), sw('proxy_on', s.proxy_on))}
+      ${item('Use the proxy', 'Also the Proxy button in the toolbar. Ad blocking is off in proxied tabs so you see all the traffic.' + (D.countsAll ? ' Switching reloads the tabs it applies to, and signs you out in private ones if that\'s all tabs.' : ''), sw('proxy_on', s.proxy_on))}
       ${item('Address', 'http:// or socks5://', `<input type="text" data-key="proxy_url" value="${esc(s.proxy_url)}" placeholder="http://127.0.0.1:8080">`)}
-      ${D.countsAll ? '' : item('Which tabs', '', `<select id="pscope"><option value="0" ${s.proxy_all_tabs ? '' : 'selected'}>Isolated tabs only</option><option value="1" ${s.proxy_all_tabs ? 'selected' : ''}>All tabs</option></select>`)}
+      ${item('Which tabs', '', `<select id="pscope"><option value="0" ${s.proxy_all_tabs ? '' : 'selected'}>Isolated tabs only</option><option value="1" ${s.proxy_all_tabs ? 'selected' : ''}>All tabs</option></select>`)}
       ${item('Accept the proxy\'s certificates', D.proxyLocal ? 'Lets you read HTTPS without installing the proxy\'s CA. Certificate problems on the real site won\'t show in proxied tabs.' : 'Has no effect: only works for a proxy on this computer. For a remote one, install its CA certificate instead.', sw('proxy_trust', s.proxy_trust))}
     </div>` : ''}
     <h2 style="margin-top:18px">What sites can use</h2><div class="card">

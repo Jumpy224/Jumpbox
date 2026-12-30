@@ -8,17 +8,14 @@
 //! * Security level: a preset over the individual settings.
 //!
 //! On Windows a session is a browser process with its own profile folder, and WebView2 fixes the
-//! proxy when that process starts. So only isolated tabs can use it there, and switching it
-//! restarts them. The levels need WebKitGTK (HTTPS-only and the cookie policy).
+//! proxy and the cookie policy when a process starts. So changing those restarts it.
 
 use crate::groups::COLORS;
+use crate::shield::{Shield, Upgrading};
 use crate::storage::Settings;
 use crate::{App, Tab};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-
-/// Security levels, HTTPS-only and sending every tab through the proxy.
-pub const FULL: bool = cfg!(target_os = "linux");
 
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(default)]
@@ -60,7 +57,7 @@ impl Settings {
 
     /// Everyday tabs too, not only isolated ones.
     pub fn proxy_everywhere(&self) -> bool {
-        FULL && self.proxy_all_tabs
+        self.proxy_all_tabs
     }
 
     /// Accept the proxy's own certificates? Only when the proxy is on this machine: then the
@@ -89,11 +86,15 @@ pub fn is_loopback(proxy: &str) -> bool {
     })
 }
 
-/// Setting these replaces wry's own arguments, so those come first.
+/// Windows: what a browser process is started with; `through`: its tabs use the proxy. Setting
+/// these replaces wry's own arguments, so those come first.
 #[cfg_attr(not(windows), allow(dead_code))]
-fn browser_args(s: &Settings) -> String {
+fn browser_args(s: &Settings, through: bool) -> String {
     let mut a = String::from("--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required");
-    if s.proxy_active() {
+    if !s.third_party_cookies {
+        a += " --test-third-party-cookie-phaseout";
+    }
+    if through && s.proxy_active() {
         // Clean by now, but nothing that ends up on a command line is taken on trust.
         let to = clean_proxy(&s.proxy_url).unwrap_or_else(|| "http://127.0.0.1:9".into()).replacen("socks://", "socks5://", 1);
         a += &format!(" --proxy-server={to} --proxy-bypass-list=<-loopback> --force-webrtc-ip-handling-policy=disable_non_proxied_udp");
@@ -104,6 +105,23 @@ fn browser_args(s: &Settings) -> String {
         }
     }
     a
+}
+
+/// HTTPS-only on Windows: the https address to use instead, or None if this one may stay http.
+/// The same exceptions as `https_rules`.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn upgraded(address: &str, allowed: &[String]) -> Option<String> {
+    let mut u = url::Url::parse(address).ok().filter(|u| u.scheme() == "http" && u.port().is_none())?;
+    let host = match u.host()? {
+        url::Host::Domain(d) => d.to_ascii_lowercase(),
+        _ => return None,
+    };
+    let local = [".local", ".lan", ".home", ".internal", ".localhost", ".test", ".home.arpa"];
+    if !host.contains('.') || local.iter().any(|l| host.ends_with(l)) || allowed.contains(&host) || crate::pages::is_internal(address) {
+        return None;
+    }
+    u.set_scheme("https").ok()?;
+    Some(u.into())
 }
 
 /// WebKit rules that turn http:// into https:// before anything is sent. Local names and
@@ -123,6 +141,41 @@ pub fn https_rules(allowed: &[String]) -> String {
         keep(format!("^http://{}[:/]", h.replace('.', r"\.")));
     }
     Value::Array(v).to_string()
+}
+
+#[cfg_attr(not(windows), allow(dead_code))]
+impl Shield {
+    /// Windows, HTTPS-only: a page is about to open. The address to use instead, if it should
+    /// be encrypted.
+    pub fn upgrade(&mut self, tab: u64, url: &str) -> Option<String> {
+        let to = if self.https_only { upgraded(url, &self.http_allowed) } else { None };
+        let Some(to) = to else {
+            match self.upgrading.get_mut(&tab) {
+                Some(u) if u.https == url => u.started = true,
+                // Somewhere else now: if that fails, it isn't because of us.
+                Some(_) => drop(self.upgrading.remove(&tab)),
+                None => {}
+            }
+            return None;
+        };
+        let tries = self.upgrading.get(&tab).filter(|u| u.http == url).map_or(0, |u| u.tries) + 1;
+        if tries > 3 {
+            // The https page keeps sending us back to http.
+            self.upgrading.remove(&tab);
+            return Some(format!("{}?u={}", crate::pages::url("insecure"), crate::shared::encode_query(url)));
+        }
+        self.upgrading.insert(tab, Upgrading { http: url.into(), https: to.clone(), tries, started: false });
+        Some(to)
+    }
+
+    /// A page finished opening, or failed to. The http address to warn about, if it was one we
+    /// had upgraded that couldn't be reached.
+    pub fn upgrade_ended(&mut self, tab: u64, ok: bool) -> Option<String> {
+        if !self.upgrading.get(&tab)?.started {
+            return None; // the http attempt we stopped
+        }
+        self.upgrading.remove(&tab).filter(|_| !ok).map(|u| u.http)
+    }
 }
 
 impl App {
@@ -227,29 +280,36 @@ impl App {
         }
         #[cfg(windows)]
         {
-            // Close every tab whose session started with other proxy settings. The one on
-            // screen comes back at once, the rest when they're selected.
-            let want = self.browser_args();
+            // Close everything in a browser process that was started with other settings. What's
+            // on screen comes back at once, other tabs when they're selected.
+            let stale = |args: &std::collections::HashMap<u64, String>, key: u64, want: &str| args.get(&key).is_some_and(|a| a != want);
+            let (isolated, main) = (self.browser_args(true), self.browser_args(false));
+            let restart = stale(&self.session_args, 0, &main);
             for t in self.tabs.iter_mut().filter(|t| t.webview.is_some()) {
-                let Some(s) = t.session else { continue };
-                if self.session_args.get(&s).is_some_and(|a| *a != want) {
+                if t.session.map_or(restart, |s| stale(&self.session_args, s, &isolated)) {
                     t.webview = None;
                     t.suspended = false;
                     self.asks.forget(t.id);
                 }
             }
-            if self.active_tab().is_some_and(|t| t.webview.is_none()) {
-                self.activate(self.active);
+            if restart {
+                self.close_palette(false);
+                self.sidebar = None;
+                self.chrome = None;
+                self.last_chrome_state.clear();
+                self.last_sidebar_state.clear();
             }
+            self.retry_open();
         }
         self.chrome_dirty = true;
         self.sidebar_dirty = true;
     }
 
-    /// Windows: what an isolated session's browser process is started with.
+    /// Windows: what the browser process of isolated or everyday tabs is started with.
     #[cfg_attr(not(windows), allow(dead_code))]
-    pub fn browser_args(&self) -> String {
-        browser_args(self.settings())
+    pub fn browser_args(&self, isolated: bool) -> String {
+        let s = self.settings();
+        browser_args(s, isolated || s.proxy_everywhere())
     }
 
     /// (Re)build the HTTPS-only rules; afterwards load `then` in its tab.
@@ -262,6 +322,22 @@ impl App {
         NetFilter::set_https(&self.net, rules, move |r| {
             let _ = proxy.send_event(UserEvent::HttpsReady { result: r.map(|_| ()), then });
         });
+    }
+
+    /// Windows checks each request itself, so there's nothing to build.
+    #[cfg(windows)]
+    pub fn sync_https(&mut self, then: Option<(u64, String)>) {
+        {
+            let mut sh = self.shield.borrow_mut();
+            sh.https_only = self.settings().https_only;
+            sh.http_allowed = self.http_allowed.clone();
+        }
+        self.sync_blocking();
+        if let Some((tab, url)) = then {
+            if let Some(wv) = self.tab_idx(tab).and_then(|i| self.tabs[i].webview.as_ref()) {
+                let _ = wv.load_url(&url);
+            }
+        }
     }
 
     /// The toolbar, sidebar and palette fetch site icons, so HTTPS-only covers them too.
@@ -283,10 +359,7 @@ impl App {
         if !self.http_allowed.contains(&host) {
             self.http_allowed.push(host);
         }
-        #[cfg(target_os = "linux")]
         self.sync_https(Some((tab, url.to_string())));
-        #[cfg(not(target_os = "linux"))]
-        let _ = tab;
     }
 }
 
@@ -312,18 +385,32 @@ mod tests {
     #[test]
     fn windows_arguments() {
         let mut s = Settings { proxy_on: true, ..Default::default() };
-        let on = browser_args(&s);
+        let on = browser_args(&s, true);
         assert!(on.contains(" --proxy-server=http://127.0.0.1:8080 ") && on.contains("trust"));
         s.proxy_url = "socks://10.0.0.5:9050".into();
-        assert!(browser_args(&s).contains("=socks5://10.0.0.5:9050 ") && !browser_args(&s).contains("trust"));
+        assert!(browser_args(&s, true).contains("=socks5://10.0.0.5:9050 ") && !browser_args(&s, true).contains("trust"));
         // Something that slipped past sanitize() must neither add a flag nor go direct.
         for bad in ["http://x:1/ --no-sandbox", "x y", ""] {
             s.proxy_url = bad.into();
-            let a = browser_args(&s);
+            let a = browser_args(&s, true);
             assert!(!a.contains("sandbox") && a.contains("--proxy-server=http://127.0.0.1:9 "), "{a}");
         }
+        assert!(!browser_args(&s, false).contains("proxy"), "everyday tabs");
         s.proxy_on = false;
-        assert!(!browser_args(&s).contains("proxy"));
+        assert!(!browser_args(&s, true).contains("proxy") && !browser_args(&s, true).contains("cookie"));
+        s.third_party_cookies = false;
+        assert!(browser_args(&s, false).contains("cookie"));
+    }
+
+    #[test]
+    fn https_only_exceptions() {
+        let up = |u: &str| upgraded(u, &["old.example".to_string()]);
+        assert_eq!(up("http://a.example/x?y=1#z").as_deref(), Some("https://a.example/x?y=1#z"));
+        assert_eq!(up("HTTP://A.example:80/").as_deref(), Some("https://a.example/"));
+        assert_eq!(up("http://127.0.0.1.evil.example/").as_deref(), Some("https://127.0.0.1.evil.example/"));
+        for same in ["http://old.example/", "http://192.168.1.1/", "http://[::1]/", "http://nas/", "http://nas.local/", "http://a.example:8080/", "https://a.example/", "about:blank"] {
+            assert_eq!(up(same), None, "{same}");
+        }
     }
 
     #[test]
@@ -335,5 +422,36 @@ mod tests {
         assert_eq!(clean_proxy("http://x/path"), None);
         assert!(is_loopback("http://127.0.0.1:8080") && is_loopback("http://[::1]:8080") && is_loopback("http://localhost:1"));
         assert!(!is_loopback("http://192.168.1.5:8080") && !is_loopback("http://127.0.0.1.evil.example:8080"));
+    }
+
+    #[test]
+    fn https_only_upgrades_and_warns() {
+        let mut s = Shield::new(false, false, vec![]);
+        let (http, https) = ("http://a.example/x", "https://a.example/x");
+        assert_eq!(s.upgrade(1, http), None, "off");
+        s.https_only = true;
+        // Works over https.
+        assert_eq!(s.upgrade(1, http).as_deref(), Some(https));
+        assert_eq!(s.upgrade_ended(1, false), None, "that was the http attempt being stopped");
+        assert_eq!(s.upgrade(1, https), None);
+        assert_eq!(s.upgrade_ended(1, true), None);
+        // Doesn't.
+        s.upgrade(1, http);
+        s.upgrade(1, https);
+        assert_eq!(s.upgrade_ended(1, false).as_deref(), Some(http));
+        assert_eq!(s.upgrade_ended(1, false), None, "only once");
+        // A redirect elsewhere fails: not ours to warn about.
+        s.upgrade(1, http);
+        s.upgrade(1, https);
+        s.upgrade(1, "https://b.example/");
+        assert_eq!(s.upgrade_ended(1, false), None);
+        // https that redirects to http for ever.
+        for _ in 0..3 {
+            assert_eq!(s.upgrade(1, http).as_deref(), Some(https));
+            s.upgrade(1, https);
+        }
+        assert!(s.upgrade(1, http).unwrap().contains("insecure"));
+        s.http_allowed.push("a.example".into());
+        assert_eq!(s.upgrade(1, http), None);
     }
 }

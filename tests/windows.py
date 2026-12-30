@@ -38,7 +38,7 @@ class Site(http.server.BaseHTTPRequestHandler):
     def answer(self):
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0)).decode()
         seen.append({"path": self.path, "method": self.command, "cookie": self.headers.get("Cookie", ""), "test": self.headers.get("X-Test"), "body": body})
-        page = self.path.split("?")[0] != "/api"
+        page = self.path.split("?")[0] not in ("/api", "/third")
         out = PAGE if page else b"{}"
         self.send_response(200)
         self.send_header("Content-Type", "text/html" if page else "application/json")
@@ -46,6 +46,8 @@ class Site(http.server.BaseHTTPRequestHandler):
         self.send_header("X-Powered-By", "PHP/7.4.3")
         if page and "sid=" not in self.headers.get("Cookie", ""):
             self.send_header("Set-Cookie", f"sid={len(seen)}; Path=/; HttpOnly; Max-Age=9999")
+        if self.path.startswith("/third"):
+            self.send_header("Set-Cookie", "third=1; Path=/; SameSite=None; Secure; Max-Age=999")
         self.end_headers()
         self.wfile.write(out)
 
@@ -278,6 +280,82 @@ def proxy():
     check("turning it off connects directly again", until(lambda: any(r["path"] == "/direct" for r in seen[before:]), 40), str(seen[before:]))
 
 
+def setting(**changes):
+    """Change settings like the Settings page does. Some restart the browser process, so wait."""
+    old = ui("chrome")["id"] if "third_party_cookies" in changes or "proxy_all_tabs" in changes else None
+    go("jumpbox://settings")
+    page = ui("settings")
+    until(lambda: run(page, "!!document.getElementById('pscope')"))
+    run(page, "".join(f"(e=>{{e.type==='checkbox'?e.checked={json.dumps(v)}:e.value={json.dumps(str(int(v)))};e.dispatchEvent(new Event('change',{{bubbles:true}}))}})(document.querySelector({json.dumps('#pscope' if k == 'proxy_all_tabs' else f'[data-key={k}]')}));" for k, v in changes.items()))
+    time.sleep(2)
+    if old:
+        check("the browser comes back after a restart of its engine", until(lambda: ui("chrome") and ui("chrome")["id"] != old and ui("settings"), 40), str(changes))
+
+
+def third(n):
+    """Does another site's cookie come back when it's used inside our page?"""
+    go(f"{SITE}/holds{n}")
+    until(lambda: tab(f"{SITE}/holds{n}", False))
+    js = f"fetch('http://localhost:8099/third?{n}',{{mode:'no-cors',credentials:'include'}})"
+    for _ in range(2):
+        run(tab(f"{SITE}/holds{n}", False), js + ".then(()=>1)")
+    return "third=1" in [r["cookie"] for r in seen if r["path"] == f"/third?{n}"][-1]
+
+
+def everywhere():
+    fwd = http.server.ThreadingHTTPServer(("127.0.0.1", 8080), Forward)
+    threading.Thread(target=fwd.serve_forever, daemon=True).start()
+    setting(proxy_all_tabs=True)
+    chrome("send({cmd:'proxy'})")
+    time.sleep(6)
+    through.clear()
+    go(SITE + "/all")
+    check("every tab can go through the proxy", until(lambda: any("/all" in p for p in through), 40), str(through))
+    fwd.shutdown()
+    fwd.server_close()
+    before = len(seen)
+    go(SITE + "/all2")
+    time.sleep(5)
+    check("and none of them go direct when it's gone", not any(r["path"] == "/all2" for r in seen[before:]))
+    chrome("send({cmd:'proxy'})")
+    check("and back", until(lambda: any(r["path"] == "/all2" for r in seen[before:]), 40), str(seen[before:]))
+
+
+def security():
+    check("another site's cookies work normally", third(1))
+    setting(third_party_cookies=False)
+    check("and not when they're turned off", not third(2))
+    setting(third_party_cookies=True)
+    plain = []
+
+    class Plain(Site):
+        def do_GET(self):
+            plain.append((self.headers.get("Host"), self.path))
+            super().do_GET()
+
+    threading.Thread(target=http.server.ThreadingHTTPServer(("127.0.0.1", 80), Plain).serve_forever, daemon=True).start()
+    with open(r"C:\Windows\System32\drivers\etc\hosts", "a") as f:
+        f.write("\n127.0.0.1 plain-site.com other-plain.com\n")
+    setting(https_only=True)
+    go("http://example.com/")
+    check("HTTPS-only uses https instead", until(lambda: tab("https://example.com/", False), 30))
+    go("http://plain-site.com/")
+    page = ui("insecure")
+    check("and warns when it can't", page is not None and until(lambda: "plain-site.com" in run(page, "document.body.innerText")))
+    check("without sending anything", not plain, str(plain))
+    go(SITE + "/port")
+    check("addresses with a port are left alone", until(lambda: tab(SITE + "/port", False)))
+    go("http://plain-site.com/")
+    page = ui("insecure")
+    time.sleep(1)
+    run(page, "document.getElementById('go').click()")
+    check("it can be opened anyway", until(lambda: tab("http://plain-site.com/", False)), str(plain))
+    run(tab("http://plain-site.com/", False), "new Image().src='http://other-plain.com/pic.png'")
+    time.sleep(3)
+    check("but not other sites' files on it", not any("other-plain" in h for h, _ in plain), str(plain))
+    setting(https_only=False)
+
+
 def closing():
     folder = DATA / "sessions"
     check("the session has its own folder", folder.is_dir() and any(folder.iterdir()))
@@ -291,7 +369,7 @@ def main():
     app = subprocess.Popen([sys.argv[1]], env={**os.environ, "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": "--remote-debugging-port=0"})
     try:
         check("Jumpbox starts", ui("chrome") is not None)
-        for part in (permissions, requests, recon, sessions, proxy, closing):
+        for part in (permissions, requests, recon, sessions, proxy, closing, everywhere, security):
             print("--", part.__name__, flush=True)
             try:
                 part()

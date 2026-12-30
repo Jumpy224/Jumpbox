@@ -84,7 +84,7 @@ pub struct Settings {
     /// Empty = engine default.
     pub user_agent: String,
     /// Let embedded sites use their own cookies (Teams/SharePoint, embedded sign-ins, comment widgets).
-    /// WebView2 always allows them; this controls WebKitGTK on Linux, which blocks them by default.
+    /// WebView2 allows them unless told otherwise; WebKitGTK blocks them by default.
     pub third_party_cookies: bool,
     pub open_links_in_background: bool,
     // ---- security (see isolate.rs; the security level is a preset over the first three)
