@@ -57,10 +57,16 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          # Not the test builds.
-          pattern: "{jumpbox-linux-x86_64,jumpbox-windows-x86_64,jumpbox-android}"
+          name: jumpbox-linux-x86_64
           path: dist
-          merge-multiple: true
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: jumpbox-windows-x86_64
+          path: dist
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: jumpbox-android
+          path: dist
       - name: Sign
         env:
           SIGNING_KEY: ${{ secrets.JUMPBOX_SIGNING_KEY }}
