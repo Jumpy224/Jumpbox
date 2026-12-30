@@ -656,7 +656,6 @@ class MainActivity : Activity() {
 
     @Deprecated("Fine without AndroidX")
     override fun onActivityResult(request: Int, result: Int, data: Intent?) {
-        if (request == Updates.PERMISSION_SCREEN && packageManager.canRequestPackageInstalls()) updates.install()
         if (request == PICK_FILE) {
             val many = data?.clipData
             val uris = when {
@@ -734,7 +733,7 @@ class MainActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
-        updates.checkIfDue()
+        updates.onReturn()
     }
 
     fun updateChanged() {
@@ -751,8 +750,8 @@ class MainActivity : Activity() {
             .setTitle("Let Jumpbox update itself")
             .setMessage("On the next screen, turn on \"Allow from this source\", then come back. Android still asks before each update.")
             .setPositiveButton("Continue") { _, _ ->
-                @Suppress("DEPRECATION")
-                runCatching { startActivityForResult(Updates.permissionScreen(this), Updates.PERMISSION_SCREEN) }
+                store.updateWaiting = true
+                if (runCatching { startActivity(Updates.permissionScreen(this)) }.isFailure) store.updateWaiting = false
             }
             .setNegativeButton("Cancel", null)
             .show()

@@ -36,13 +36,22 @@ class Updates(private val app: MainActivity) {
         if (supported && app.store.updateCheck && (since < 0 || since > 12 * 3600_000L)) check(asked = false)
     }
 
-    fun check(asked: Boolean) {
+    /** Jumpbox is on screen again: carry on with an update that was waiting for permission. */
+    fun onReturn() {
+        if (!app.store.updateWaiting) return checkIfDue()
+        app.store.updateWaiting = false
+        if (!supported || !app.packageManager.canRequestPackageInstalls()) return
+        // Newer Android closes the app when that permission changes, so this may be a fresh start.
+        if (state == State.AVAILABLE) install() else check(asked = true, thenInstall = true)
+    }
+
+    fun check(asked: Boolean, thenInstall: Boolean = false) {
         if (state == State.CHECKING || state == State.DOWNLOADING || state == State.CONFIRMING) return
         app.store.lastUpdateCheck = System.currentTimeMillis()
         set(State.CHECKING)
         work({ Core.checkUpdate(BuildConfig.VERSION_NAME) }) { r ->
             when {
-                r.startsWith("+") -> { version = r.drop(1); set(State.AVAILABLE) }
+                r.startsWith("+") -> { version = r.drop(1); set(State.AVAILABLE); if (thenInstall) install() }
                 r.isEmpty() -> set(State.CURRENT)
                 asked -> fail(r)
                 else -> set(State.IDLE) // probably offline; it tries again later
@@ -137,7 +146,6 @@ class Updates(private val app: MainActivity) {
     }
 
     companion object {
-        const val PERMISSION_SCREEN = 4
         fun permissionScreen(c: Context) = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${c.packageName}"))
     }
 }

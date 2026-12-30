@@ -31,6 +31,11 @@ class Store(context: Context) {
     var restoreTabs by Flag("restore_tabs", true)
     /** Sites with ads allowed, one per line. */
     var allow by Text("allow", "")
+    /** The user went to allow installs and wants the update to carry on afterwards. */
+    var updateWaiting: Boolean
+        get() = prefs.getBoolean("update_waiting", false)
+        // Written straight away: Android may close the app the moment the permission changes.
+        set(v) { prefs.edit().putBoolean("update_waiting", v).commit() }
     var updateCheck by Flag("update_check", true)
     var lastUpdateCheck: Long
         get() = prefs.getLong("last_update_check", 0)
