@@ -1178,7 +1178,7 @@ dependencies = [
 
 [[package]]
 name = "jumpbox"
-version = "0.7.0"
+version = "0.7.1"
 dependencies = [
  "adblock",
  "base64 0.22.1",
