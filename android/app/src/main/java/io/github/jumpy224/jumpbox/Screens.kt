@@ -417,7 +417,7 @@ class Screens(private val app: MainActivity) {
         body.addView(ui.heading("ABOUT"))
         body.addView(ui.note("Jumpbox ${BuildConfig.VERSION_NAME} for Android\nPages are drawn by Android System WebView ${WebView.getCurrentWebViewPackage()?.versionName.orEmpty()}."))
         if (app.updates.supported) {
-            body.addView(ui.toggle("Check for updates", "Every 12 hours. Nothing is installed without asking.", store.updateCheck) { store.updateCheck = it })
+            body.addView(ui.toggle("Check for updates", "Every 12 hours. Nothing is installed until you tap it.", store.updateCheck) { store.updateCheck = it })
             updateRow = ui.column().also { body.addView(it) }
             refreshUpdate()
         }

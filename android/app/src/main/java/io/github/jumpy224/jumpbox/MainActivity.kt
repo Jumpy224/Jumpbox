@@ -41,7 +41,9 @@ import android.widget.TextView
 import android.widget.Toast
 import android.window.OnBackInvokedDispatcher
 import java.io.File
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 class MainActivity : Activity() {
     lateinit var store: Store
@@ -759,11 +761,33 @@ class MainActivity : Activity() {
 
     override fun onStop() {
         super.onStop()
+        saveNow() // a theme change starts the next screen straight away
+    }
+
+    private fun saveNow() {
         main.removeCallbacks(save)
         save.run()
-        store.flush() // a theme change starts the next screen straight away
+        store.flush()
         store.blockedTotal += unsavedBlocked
         unsavedBlocked = 0
+    }
+
+    /** For the updater's own thread: returns once the tabs are on disk. */
+    fun saveBeforeClosing() {
+        val done = CountDownLatch(1)
+        runOnUiThread { saveNow(); done.countDown() }
+        done.await(3, TimeUnit.SECONDS)
+    }
+
+    fun ifPrivateTabsCanClose(then: () -> Unit) {
+        val n = tabs.count { it.private && !it.isHome }
+        if (n == 0) return then()
+        android.app.AlertDialog.Builder(this)
+            .setTitle(if (n == 1) "Close your private tab?" else "Close your $n private tabs?")
+            .setMessage("Jumpbox closes to install the update. Your other tabs come back, but private ones don't.")
+            .setPositiveButton("Update") { _, _ -> then() }
+            .setNegativeButton("Not now", null)
+            .show()
     }
 
     fun blockedTotal() = store.blockedTotal + unsavedBlocked

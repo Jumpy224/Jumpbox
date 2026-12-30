@@ -12,7 +12,7 @@ import java.io.File
 
 /**
  * Updates from GitHub releases. The Rust half decides whether one is genuine (release.rs, the same
- * code as the desktop). Then Android asks the user, and refuses it unless it's signed with the same
+ * code as the desktop). Android refuses it unless it's signed with the same
  * key as the copy that's installed.
  */
 class Updates(private val app: MainActivity) {
@@ -65,6 +65,12 @@ class Updates(private val app: MainActivity) {
             app.askToInstallUpdates()
             return
         }
+        // Installing closes Jumpbox, and private tabs can't come back from that.
+        app.ifPrivateTabsCanClose { start() }
+    }
+
+    private fun start() {
+        if (state == State.DOWNLOADING) return
         set(State.DOWNLOADING)
         val file = File(app.cacheDir, "update.apk")
         work({
@@ -76,19 +82,24 @@ class Updates(private val app: MainActivity) {
         }
     }
 
-    /** Give the file to Android's installer, which asks the user before doing anything. */
+    /**
+     * Give the file to Android's installer. The user has already tapped the update, so ask Android
+     * not to check with them again. It decides, and before Android 12 it always asks.
+     */
     private fun hand(file: File) {
         val installer = app.packageManager.packageInstaller
         for (old in installer.mySessions) runCatching { installer.abandonSession(old.sessionId) }
         val p = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)
         p.setAppPackageName(app.packageName) // an update to this app and nothing else
         p.setSize(file.length())
+        if (Build.VERSION.SDK_INT >= 31) p.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
         val id = installer.createSession(p)
         installer.openSession(id).use { s ->
             s.openWrite("jumpbox", 0, file.length()).use { out ->
                 file.inputStream().use { it.copyTo(out) }
                 s.fsync(out)
             }
+            app.saveBeforeClosing() // Android may close Jumpbox the moment this is handed over
             // Android fills in the result, so this has to be changeable. It's aimed at our own
             // receiver, which other apps can't call.
             val flags = PendingIntent.FLAG_UPDATE_CURRENT or (if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0)
@@ -132,7 +143,7 @@ class Updates(private val app: MainActivity) {
     fun describe(): Pair<String, String>? = when (state) {
         State.IDLE, State.CURRENT -> null
         State.CHECKING -> Pair("Checking for updates…", "")
-        State.AVAILABLE -> Pair("Jumpbox $version is available", "Tap to update. Your tabs and bookmarks are kept.")
+        State.AVAILABLE -> Pair("Jumpbox $version is available", "Tap to update. Jumpbox closes to install it, and your tabs and bookmarks are kept.")
         State.DOWNLOADING -> Pair("Downloading Jumpbox $version…", "")
         State.CONFIRMING -> Pair("Installing Jumpbox $version", "Jumpbox closes when it's done. Open it again to use the new version.")
         State.FAILED -> Pair("The update didn't work", error.replaceFirstChar { it.uppercase() } + ". Tap to try again.")

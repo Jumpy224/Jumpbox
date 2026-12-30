@@ -368,11 +368,15 @@ def updating(folder):
     time.sleep(12)
     check("then carries on by itself", not visible("Tap to update"))
     shot("update-ask")
-    check("Android asks before installing", version() == "0.0.1" and any(visible(w, True) for w in ("Update", "UPDATE", "Install", "INSTALL")))
-    for w in ("Update", "UPDATE", "Install", "INSTALL"):
-        if visible(w, True):
-            tap(w, wait=15)
-            break
+    if int(sh("getprop ro.build.version.sdk")) >= 31:
+        until(lambda: version() == "99.0.0", 30)
+        check("it installs without a second question", version() == "99.0.0", version())
+    else:
+        check("Android asks before installing", version() == "0.0.1" and any(visible(w, True) for w in ("Update", "UPDATE", "Install", "INSTALL")))
+        for w in ("Update", "UPDATE", "Install", "INSTALL"):
+            if visible(w, True):
+                tap(w, wait=15)
+                break
     check("the update installs", version() == "99.0.0", version())
     sh(f"am start -W -n {PKG}/io.github.jumpy224.jumpbox.MainActivity")
     time.sleep(5)
