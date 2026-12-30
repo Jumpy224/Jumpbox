@@ -111,6 +111,7 @@ pub struct Finding {
 /// Runs in the page. Read-only, and everything is cut to size.
 pub const SCRIPT: &str = r#"(() => {
   const cut = (s, n) => String(s == null ? '' : s).slice(0, n || 300);
+  const content = q => { const m = document.querySelector(q); return m ? m.content : ''; }; // no "?.": Android 9's WebView can't read it
   const all = (q, n) => Array.from(document.querySelectorAll(q)).slice(0, n);
   const host = u => { try { const x = new URL(u, location.href); return /^(https?|wss?):$/.test(x.protocol) ? x.host : ''; } catch { return ''; } };
   const libs = [], lib = (n, f) => { try { const v = f(); if (v) libs.push(cut(n + ' ' + v, 60)); } catch {} };
@@ -137,8 +138,8 @@ pub const SCRIPT: &str = r#"(() => {
     frames: all('iframe', 40).map(f => cut(f.src || '(no address)')),
     hosts: Array.from(hosts).sort().slice(0, 100).map(h => cut(h, 120)),
     libraries: libs,
-    generator: cut(document.querySelector('meta[name=generator i]')?.content, 100),
-    meta_csp: cut(document.querySelector('meta[http-equiv="content-security-policy" i]')?.content, 2000),
+    generator: cut(content('meta[name=generator i]'), 100),
+    meta_csp: cut(content('meta[http-equiv="content-security-policy" i]'), 2000),
     comments, storage_keys: keys,
   };
 })()"#;

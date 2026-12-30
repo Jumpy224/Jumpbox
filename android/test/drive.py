@@ -137,16 +137,17 @@ def nodes():
     return []
 
 
-def find(label, exact=True):
-    for text, desc, b in nodes():
+def find(label, exact=True, top=False):
+    """[top]: the last match. Old WebViews still list the page that's behind the tab list."""
+    for text, desc, b in reversed(nodes()) if top else nodes():
         if b[2] > b[0] and b[3] > b[1] and any(label == s or (not exact and label.lower() in s.lower()) for s in (text, desc)):
             return ((b[0] + b[2]) // 2, (b[1] + b[3]) // 2)
 
 
-def tap(label, exact=True, wait=.7, long=False):
+def tap(label, exact=True, wait=.7, long=False, top=False):
     at = None
     for _ in range(5):
-        at = find(label, exact)
+        at = find(label, exact, top)
         if at:
             break
         time.sleep(1)
@@ -361,16 +362,16 @@ def tools(old):
         go(SITE + page)
     tap("Tabs", wait=1.5)
     check("it says how to make a group", sees("Hold a tab"))
-    tap("one title", long=True)
+    tap("one title", long=True, top=True)
     tap("New group…")
     sh("input text Work")
     tap("Save", wait=1.5)
     check("a tab can start a group", sees("Group Work", True) and sees("1 tab", True))
-    tap("three title", long=True)
+    tap("three title", long=True, top=True)
     tap("Move to Work", wait=1.5)
     shot("groups")
     order = [d for _, d, _ in nodes() if d in ("one title", "two title", "three title", "Group Work")]
-    check("a tab can join it, and they sit together", order.index("three title") == order.index("one title") + 1, str(order))
+    check("a tab can join it, and they sit together", order[order.index("Group Work"):][1:3] == ["one title", "three title"], str(order))
     tap("Group Work")
     check("a group folds away", not visible("one title", True) and sees("two title", True))
     shot("groups-folded")
@@ -389,7 +390,7 @@ def tools(old):
     tap("Tabs", wait=1.5)
     check("groups survive a restart, still folded", sees("Group Lab", True) and not visible("one title", True))
     tap("Group Lab")
-    tap("one title", wait=3)
+    tap("one title", wait=3, top=True)
     tap("Second page", long=True)
     tap("Open in new tab", wait=3)
     tap("Tabs", wait=1.5)
@@ -487,7 +488,7 @@ def asking():
     tap("Allow" if visible("Allow", True) else "ALLOW", wait=2.5)
     shot("ask-android")
     check("then Android asks for Jumpbox", "permissioncontroller" in sh("dumpsys window | grep mCurrentFocus") or "packageinstaller" in sh("dumpsys window | grep mCurrentFocus"))
-    for w in ("While using the app", "Allow", "ALLOW"):
+    for w in ("While using the app", "Allow only while using the app", "Allow", "ALLOW"):
         if visible(w, True):
             tap(w, wait=2)
             break
@@ -497,7 +498,7 @@ def asking():
     check("allowing it works", held and said() in ("place ok", "place no 2", "place no 3"), str(said()))
     tap("Menu")
     tap("Settings")
-    check("the answers are in Settings", scroll_to("localhost:8099"))
+    check("the answers are in Settings", scroll_to("http://localhost:8099"))
     shot("ask-settings")
     back()
 

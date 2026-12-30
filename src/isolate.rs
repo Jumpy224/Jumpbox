@@ -309,7 +309,12 @@ impl App {
     #[cfg_attr(not(windows), allow(dead_code))]
     pub fn browser_args(&self, isolated: bool) -> String {
         let s = self.settings();
-        browser_args(s, isolated || s.proxy_everywhere())
+        let mut a = browser_args(s, isolated || s.proxy_everywhere());
+        // For tests/windows.py. Never in a release: it can open the browser up to other programs.
+        if let (true, Ok(more)) = (cfg!(debug_assertions), std::env::var("JUMPBOX_ENGINE_ARGS")) {
+            a = format!("{a} {more}");
+        }
+        a
     }
 
     /// (Re)build the HTTPS-only rules; afterwards load `then` in its tab.

@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Uses the real program on Windows, through WebView2's debugging port, against local test sites.
 
-    pip install websocket-client; python tests/windows.py target/release/jumpbox.exe
+    pip install websocket-client; python tests/windows.py target/debug/jumpbox.exe
+
+It has to be a debug build: only those can be told to open the port.
 
 Run it where there's no Jumpbox profile you care about: it uses the normal one.
 """
@@ -376,7 +378,7 @@ def explain():
 def main():
     subprocess.run([r"C:\Program Files\Git\usr\bin\openssl.exe", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "30", "-subj", "/CN=not trusted", "-keyout", "k.pem", "-out", "c.pem"], check=True, capture_output=True)
     threading.Thread(target=http.server.ThreadingHTTPServer(("127.0.0.1", 8099), Site).serve_forever, daemon=True).start()
-    app = subprocess.Popen([sys.argv[1]], env={**os.environ, "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": "--remote-debugging-port=0"}, stdout=open("app.log", "w"), stderr=subprocess.STDOUT)
+    app = subprocess.Popen([sys.argv[1]], env={**os.environ, "JUMPBOX_ENGINE_ARGS": "--remote-debugging-port=0"}, stdout=open("app.log", "w"), stderr=subprocess.STDOUT)
     try:
         check("Jumpbox starts", ui("chrome") is not None)
         if failed:
