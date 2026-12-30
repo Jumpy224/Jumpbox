@@ -74,6 +74,12 @@ class Site(http.server.BaseHTTPRequestHandler):
                     + f"<title>{kind_}</title><h1>{kind_} version</h1><div style='width:{300 if mobile else 1100}px'>x</div><script>setTimeout(()=>"
                     + "fetch('/report?'+new URLSearchParams({page:location.pathname,kind:document.title,"
                     + "width:innerWidth,scale:visualViewport.scale})),800)</script>").encode()
+        elif url.path == "/ask":
+            body = b"""<title>ask</title><meta name=viewport content="width=device-width"><h1>ask</h1>
+<p><button id=c>take a picture</button></p><p><button id=g>find me</button></p><script>
+const say=r=>fetch('/report?page=/ask&said='+encodeURIComponent(r));say('open');
+c.onclick=()=>navigator.mediaDevices.getUserMedia({video:true}).then(()=>say('camera ok'),e=>say('camera '+e.name));
+g.onclick=()=>navigator.geolocation.getCurrentPosition(()=>say('place ok'),e=>say('place no '+e.code),{timeout:9000});</script>"""
         elif url.path == "/auth" and not self.headers.get("Authorization"):
             self.send_response(401)
             self.send_header("WWW-Authenticate", 'Basic realm="x"')
@@ -412,6 +418,8 @@ def tools(old):
     check("nothing on the page became anything but text", not visible("XSS", True))
     back()
 
+    asking()
+
     # --- proxy
     threading.Thread(target=(forward := http.server.ThreadingHTTPServer(("0.0.0.0", 8088), Forward)).serve_forever, daemon=True).start()
     tap("Menu")
@@ -455,6 +463,42 @@ def tools(old):
     tap("Menu")
     tap("History")
     check("proxied pages stay out of history", not visible("through title"))
+    back()
+
+
+def asking():
+    """Camera and location: the site has to ask, then Android does."""
+    adb("reverse", "tcp:8099", "tcp:8099")  # pages can only ask over https or from localhost
+    said = lambda: last("/ask").get("said")
+    go("localhost:8099/ask", 3)
+    tap("find me", wait=1.5)
+    shot("ask")
+    check("a site has to ask for the location", sees("wants to know your location") and said() == "open", str(said()))
+    back(1.5)
+    check("dismissing refuses it once", (until(lambda: said() != "open", 5), said() == "place no 1")[1], str(said()))
+    tap("take a picture", wait=1.5)
+    check("and for the camera", sees("wants to use your camera"))
+    tap("Block" if visible("Block", True) else "BLOCK", wait=2)
+    check("blocking refuses it", said() == "camera NotAllowedError", str(said()))
+    reports.clear()
+    tap("take a picture", wait=2)
+    check("and it can't ask again", said() == "camera NotAllowedError" and not visible("wants to use"), str(said()))
+    tap("find me", wait=1.5)
+    tap("Allow" if visible("Allow", True) else "ALLOW", wait=2.5)
+    shot("ask-android")
+    check("then Android asks for Jumpbox", "permissioncontroller" in sh("dumpsys window | grep mCurrentFocus") or "packageinstaller" in sh("dumpsys window | grep mCurrentFocus"))
+    for w in ("While using the app", "Allow", "ALLOW"):
+        if visible(w, True):
+            tap(w, wait=2)
+            break
+    held = "ACCESS_FINE_LOCATION: granted=true" in sh(f"dumpsys package {PKG}") or "ACCESS_COARSE_LOCATION: granted=true" in sh(f"dumpsys package {PKG}")
+    until(lambda: (said() or "").startswith("place"), 12)
+    # Whether an emulator knows where it is doesn't matter, only that it wasn't refused.
+    check("allowing it works", held and said() in ("place ok", "place no 2", "place no 3"), str(said()))
+    tap("Menu")
+    tap("Settings")
+    check("the answers are in Settings", scroll_to("localhost:8099"))
+    shot("ask-settings")
     back()
 
 

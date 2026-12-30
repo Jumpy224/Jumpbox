@@ -16,7 +16,9 @@ import android.text.InputType
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
+import android.webkit.GeolocationPermissions
 import android.webkit.HttpAuthHandler
+import android.webkit.PermissionRequest
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.ServiceWorkerClient
 import android.webkit.ServiceWorkerController
@@ -220,6 +222,7 @@ class Web(private val app: MainActivity) {
         }
 
         override fun onPageStarted(view: WebView, url: String, icon: Bitmap?) {
+            app.permissions.cancel(tab)
             tab.error = null
             tab.page = url
             if (Uri.parse(url).host != tab.host) tab.icon = null
@@ -349,7 +352,27 @@ class Web(private val app: MainActivity) {
         override fun onHideCustomView() = app.leaveFullscreen()
 
         override fun onShowFileChooser(w: WebView, done: ValueCallback<Array<Uri>>, params: FileChooserParams) = app.pickFile(done, params)
-        // Location, camera and microphone aren't supported yet: the default is to refuse them.
+
+        override fun onPermissionRequest(request: PermissionRequest) {
+            val kinds = request.resources.mapNotNull {
+                when (it) {
+                    PermissionRequest.RESOURCE_VIDEO_CAPTURE -> Permissions.Kind.CAMERA
+                    PermissionRequest.RESOURCE_AUDIO_CAPTURE -> Permissions.Kind.MICROPHONE
+                    else -> null
+                }
+            }
+            // Grant only what was asked about, and nothing if there was more to it.
+            if (kinds.size != request.resources.size) return request.deny()
+            app.permissions.ask(tab, kinds) { ok -> if (ok) request.grant(request.resources) else request.deny() }
+        }
+
+        override fun onPermissionRequestCanceled(request: PermissionRequest) = app.permissions.cancel(tab)
+
+        override fun onGeolocationPermissionsShowPrompt(origin: String, callback: GeolocationPermissions.Callback) =
+            // Never kept by the engine: answers live in Permissions, where they can be changed.
+            app.permissions.ask(tab, listOf(Permissions.Kind.LOCATION)) { ok -> callback.invoke(origin, ok, false) }
+
+        override fun onGeolocationPermissionsHidePrompt() = app.permissions.cancel(tab)
     }
 
     companion object {

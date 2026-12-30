@@ -53,6 +53,7 @@ class MainActivity : Activity() {
     lateinit var downloads: Downloads
     lateinit var updates: Updates
     lateinit var proxy: Proxy
+    val permissions = Permissions(this)
     val groups = Groups(this)
     private lateinit var screens: Screens
 
@@ -367,7 +368,11 @@ class MainActivity : Activity() {
         tab.web?.let { Web.destroy(it) }
         tab.web = null
         Core.forgetTab(tab.id)
-        if (tab.private && tabs.none { it.private }) web.endPrivate()
+        permissions.cancel(tab)
+        if (tab.private && tabs.none { it.private }) {
+            web.endPrivate()
+            permissions.endPrivate()
+        }
         groups.tidy()
         if (tab === active) {
             active = null
@@ -698,15 +703,24 @@ class MainActivity : Activity() {
     fun whenAllowedToSave(then: () -> Unit) {
         val need = Manifest.permission.WRITE_EXTERNAL_STORAGE
         if (Build.VERSION.SDK_INT >= 29 || checkSelfPermission(need) == PackageManager.PERMISSION_GRANTED) return then()
+        askAndroid(arrayOf(need)) {
+            if (checkSelfPermission(need) == PackageManager.PERMISSION_GRANTED) then()
+            else Toast.makeText(this, "Downloads need permission to save files", Toast.LENGTH_LONG).show()
+        }
+    }
+
+    /** Android's own permission dialog. [then] runs whatever the answer was. */
+    fun askAndroid(need: Array<String>, then: () -> Unit) {
+        // Android only shows one at a time: whoever asked first gets their answer now.
+        afterPermission?.invoke()
         afterPermission = then
-        requestPermissions(arrayOf(need), 3)
+        requestPermissions(need, 3)
     }
 
     override fun onRequestPermissionsResult(request: Int, names: Array<out String>, results: IntArray) {
         val then = afterPermission ?: return
         afterPermission = null
-        if (results.firstOrNull() == PackageManager.PERMISSION_GRANTED) then()
-        else Toast.makeText(this, "Downloads need permission to save files", Toast.LENGTH_LONG).show()
+        then()
     }
 
     /** mailto:, tel:, app links. Always asks, and says which app link it is. */

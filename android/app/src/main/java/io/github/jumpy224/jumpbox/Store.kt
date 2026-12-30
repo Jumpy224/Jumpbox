@@ -33,6 +33,8 @@ class Store(context: Context) {
     var restoreTabs by Flag("restore_tabs", true)
     /** Sites with ads allowed, one per line. */
     var allow by Text("allow", "")
+    /** What websites may use: see Permissions. */
+    var sitePermissions by Text("site_permissions", "[]")
     /** The user went to allow installs and wants the update to carry on afterwards. */
     var updateWaiting: Boolean
         get() = prefs.getBoolean("update_waiting", false)

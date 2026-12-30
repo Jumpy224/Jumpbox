@@ -628,6 +628,14 @@ class Screens(private val app: MainActivity) {
             app.tabs.filter { !it.private }.forEach { t -> t.web?.let { app.web.cookies(false).setAcceptThirdPartyCookies(it, on) } }
         })
         body.addView(ui.item(null, "Clear browsing data") { clearData() })
+        val answers = app.permissions.rules
+        if (answers.isNotEmpty()) {
+            body.addView(ui.heading("WHAT SITES CAN USE"))
+            for (r in answers) body.addView(ui.item(null, r.site.removePrefix("https://"), "${r.kind.title}: ${if (r.allow) "allowed" else "blocked"}. Tap to forget.") {
+                app.permissions.forget(r)
+                settings()
+            })
+        }
 
         body.addView(ui.heading("TESTING"))
         body.addView(ui.toggle("Testing tools", "Recon and a proxy for Burp, in the menu", store.testingTools) { on ->
