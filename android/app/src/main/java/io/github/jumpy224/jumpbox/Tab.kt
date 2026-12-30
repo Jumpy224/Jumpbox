@@ -22,6 +22,7 @@ class Tab(val id: Long, val private: Boolean, @Volatile var url: String = "", va
     var lastUsed = 0L
     /** Tab this one was opened from: Back returns there. */
     var parent: Long? = null
+    var group: Long? = null
 
     val isHome get() = url.isEmpty()
     val host get() = Uri.parse(url).host.orEmpty()

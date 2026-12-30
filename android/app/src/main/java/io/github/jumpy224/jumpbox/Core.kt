@@ -27,4 +27,9 @@ object Core {
     /** Download the update that was found. "" when it's saved and genuine. Slow. */
     @JvmStatic external fun downloadUpdate(path: String): String
     @JvmStatic external fun testUpdates(): Boolean
+    /** The script recon runs in a page. */
+    @JvmStatic external fun reconScript(): String
+    /** [data] is recon::Data as JSON without the page, [page] what the script returned. */
+    @JvmStatic external fun reconView(data: String, page: String): String
+    @JvmStatic external fun reconReport(data: String, page: String, now: String): String
 }

@@ -52,6 +52,8 @@ class MainActivity : Activity() {
     lateinit var web: Web
     lateinit var downloads: Downloads
     lateinit var updates: Updates
+    lateinit var proxy: Proxy
+    val groups = Groups(this)
     private lateinit var screens: Screens
 
     val tabs = ArrayList<Tab>()
@@ -99,6 +101,7 @@ class MainActivity : Activity() {
 
         Core.init(File(filesDir, "adblock").path)
         configureBlocker()
+        proxy = Proxy(this)
         web = Web(this)
         downloads = Downloads(this)
         updates = Updates(this)
@@ -116,13 +119,22 @@ class MainActivity : Activity() {
         }
 
         if (store.restoreTabs || state != null) {
-            val (saved, at) = store.loadTabs()
-            for (e in saved) tabs.add(Tab(nextId++, false, e.url, e.title))
-            active = tabs.getOrNull(at) ?: tabs.lastOrNull()
+            val saved = store.loadTabs()
+            groups.restore(saved.groups)
+            for (e in saved.tabs) tabs.add(Tab(nextId++, false, e.url, e.title).apply { group = e.group.takeIf { it != 0L } })
+            active = tabs.getOrNull(saved.active) ?: tabs.lastOrNull()
+            groups.tidy()
         }
         // After a restart by Android the old intent comes back; its page is already a tab.
         if (state != null || !openFrom(intent)) show(active ?: addTab("", private = false, show = false))
+        proxy.start {
+            holdPages = false
+            active?.let { show(it) }
+        }
     }
+
+    /** True while the way out to the network is being set up: nothing may load until it's known. */
+    var holdPages = true
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
@@ -187,7 +199,6 @@ class MainActivity : Activity() {
             addView(address, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = ui.dp(8) })
             addView(edit, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f).apply { marginStart = ui.dp(8) })
             setOnClickListener { startEditing() }
-            contentDescription = "Address bar"
         }
         security.layoutParams = ui.lp(17, 17)
 
@@ -284,11 +295,14 @@ class MainActivity : Activity() {
 
     fun isActive(tab: Tab) = tab === active
 
-    fun addTab(url: String, private: Boolean, after: Tab? = null, show: Boolean = true): Tab {
+    /** [join]: go in the group of the tab it was opened from. */
+    fun addTab(url: String, private: Boolean, after: Tab? = null, show: Boolean = true, join: Boolean = true): Tab {
         val tab = Tab(nextId++, private, url)
         tab.parent = after?.id
         val at = if (after != null) tabs.indexOf(after) + 1 else tabs.size
         tabs.add(at.coerceIn(0, tabs.size), tab)
+        if (join) tab.group = after?.group
+        groups.tidy()
         if (show) show(tab) else refreshBar()
         return tab
     }
@@ -302,7 +316,7 @@ class MainActivity : Activity() {
         // Private pages stay out of screenshots and the app switcher.
         if (tab.private) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        if (tab.web == null && !tab.isHome && tab.error == null) wake(tab)
+        if (tab.web == null && !tab.isHome && tab.error == null && !holdPages) wake(tab)
         layoutContent()
         limitMemory()
         refreshBar()
@@ -354,6 +368,7 @@ class MainActivity : Activity() {
         tab.web = null
         Core.forgetTab(tab.id)
         if (tab.private && tabs.none { it.private }) web.endPrivate()
+        groups.tidy()
         if (tab === active) {
             active = null
             val next = tabs.firstOrNull { it.id == tab.parent }
@@ -390,7 +405,7 @@ class MainActivity : Activity() {
 
     private val save = Runnable {
         val keep = tabs.filter { !it.private && !it.isHome && it.url != "about:blank" }
-        store.saveTabs(keep.map { Entry(it.url, it.title, 0) }, keep.indexOf(active))
+        store.saveTabs(keep.map { Entry(it.url, it.title, 0, it.group ?: 0) }, keep.indexOf(active), groups.json(keep))
     }
 
     fun saveSoon() {
@@ -461,6 +476,12 @@ class MainActivity : Activity() {
         security.setImageResource(icon)
         security.imageTintList = android.content.res.ColorStateList.valueOf(color)
         security.contentDescription = if (tab.isHome) null else if (secure) "Secure connection" else "Not secure"
+        // Hard to miss, so nobody forgets that everything is going through it, or that it isn't.
+        val route = if (proxy.on) "Address bar, proxy on" else "Address bar"
+        if (pill.contentDescription != route) {
+            pill.contentDescription = route
+            pill.background = ui.press(ui.round(colors.surface, 22, if (proxy.on) Groups.COLORS.getValue("orange") else 0))
+        }
         refreshShield(tab)
         progress(tab)
     }

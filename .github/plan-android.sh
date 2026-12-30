@@ -5,7 +5,7 @@ all='["28","29","36"]'
 say() { printf 'full=%s\nphones=%s\nparts=%s\n' "$1" "$2" "$3"; }
 
 # Everything that ends up in the Android app or decides how it's tested, except the version number.
-code=(android src/shared.rs src/shield.rs src/release.rs src/ui/page.js assets/update.pub tools/make_manifest.py .github/workflows/android.yml)
+code=(android src/shared.rs src/shield.rs src/release.rs src/recon.rs src/ui/page.js assets/update.pub tools/make_manifest.py .github/workflows/android.yml)
 
 # Has the same code been through every phone and part, in a run where everything passed?
 passed() {
@@ -31,5 +31,5 @@ elif [ "$EVENT" != push ]; then
 elif [ "$(version HEAD)" != "$(version "${BEFORE:-none}")" ]; then
   say yes "$all" '[1,2,3]' # about to be released
 else
-  say no '["36"]' '[1,2]'
+  say no '["36"]' '[1,2,3]'
 fi

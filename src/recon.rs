@@ -1,30 +1,35 @@
 //! Recon panel: what the current page reveals about how it's set up.
 //!
-//! Passive only. Everything comes from the response the browser already has, its cookie jar,
-//! the certificate and the page's own markup; no extra request is ever sent to the site.
+//! Passive: everything comes from the response the browser already has, its cookie jar, the
+//! certificate and the page's own markup. The exception is Android, which won't show an app the
+//! response headers: there they're only known if the user asks for one more request (`asked`).
 //! Findings are leads to look into, not proof of a vulnerability.
 //!
 //! What the page script returns is under the page's control, so it's parsed into plain
 //! capped data here and escaped wherever it's shown. Cookie values are never collected.
 
-use crate::App;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-/// Collected data for one page.
-#[derive(Default, Clone, Debug)]
+/// Collected data for one page. Shared with Android, which passes it in as JSON.
+#[derive(Deserialize, Default, Clone, Debug)]
+#[serde(default)]
 pub struct Data {
     pub url: String,
+    /// 0 when the response isn't known.
     pub status: u32,
     pub headers: Vec<(String, String)>,
     pub cookies: Vec<Cookie>,
     pub cert: Option<Cert>,
     /// Read through the testing proxy: the certificate is the proxy's.
     pub proxied: bool,
+    /// The headers come from a second request, not the page load itself.
+    pub asked: bool,
     pub page: Page,
 }
 
-#[derive(Serialize, Default, Clone, Debug)]
+#[derive(Serialize, Deserialize, Default, Clone, Debug)]
+#[serde(default)]
 pub struct Cookie {
     pub name: String,
     pub domain: String,
@@ -36,7 +41,8 @@ pub struct Cookie {
     pub persistent: bool,
 }
 
-#[derive(Serialize, Default, Clone, Debug)]
+#[derive(Serialize, Deserialize, Default, Clone, Debug)]
+#[serde(default)]
 pub struct Cert {
     pub subject: String,
     pub issuer: String,
@@ -185,9 +191,12 @@ pub fn analyse(d: &Data) -> Vec<Finding> {
     use Level::*;
     let https = d.url.starts_with("https://");
     let host = d.host();
+    // Can't say what's missing from headers nobody has seen.
+    let known = d.status != 0 || !d.headers.is_empty();
 
     if https {
         match d.header("strict-transport-security") {
+            None if !known => {}
             None => add(Medium, "No HSTS", "Without Strict-Transport-Security, a first visit over http can be intercepted.".into()),
             Some(v) => {
                 let age = v
@@ -215,7 +224,8 @@ pub fn analyse(d: &Data) -> Vec<Finding> {
         .chain((!d.page.meta_csp.is_empty()).then_some(d.page.meta_csp.as_str()))
         .collect::<Vec<_>>()
         .join("; ");
-    if csp.is_empty() {
+    if csp.is_empty() && !known {
+    } else if csp.is_empty() {
         let extra = if d.header("content-security-policy-report-only").is_some() { " There is a report-only policy, which blocks nothing." } else { "" };
         add(Medium, "No Content-Security-Policy", format!("Nothing limits which scripts can run if there's an injection.{extra}"));
     } else {
@@ -248,20 +258,22 @@ pub fn analyse(d: &Data) -> Vec<Finding> {
         }
     }
 
-    // frame-ancestors only counts in the header, not in a <meta> tag.
-    let framed = d.headers.iter().any(|(n, v)| n.eq_ignore_ascii_case("content-security-policy") && has_directive(v, "frame-ancestors"));
-    if framed || d.header("x-frame-options").is_some() {
-        add(Good, "Framing restricted", "Other sites can't freely embed this page.".into());
-    } else {
-        add(Low, "Can be framed", "No X-Frame-Options or frame-ancestors, so clickjacking may be possible.".into());
-    }
-    if d.header("x-content-type-options").is_some_and(|v| v.trim().eq_ignore_ascii_case("nosniff")) {
-        add(Good, "nosniff", "X-Content-Type-Options is set.".into());
-    } else {
-        add(Low, "No nosniff", "X-Content-Type-Options isn't set, so file types can be guessed.".into());
-    }
-    if d.header("referrer-policy").is_none() {
-        add(Info, "No Referrer-Policy", "The browser's default applies.".into());
+    if known {
+        // frame-ancestors only counts in the header, not in a <meta> tag.
+        let framed = d.headers.iter().any(|(n, v)| n.eq_ignore_ascii_case("content-security-policy") && has_directive(v, "frame-ancestors"));
+        if framed || d.header("x-frame-options").is_some() {
+            add(Good, "Framing restricted", "Other sites can't freely embed this page.".into());
+        } else {
+            add(Low, "Can be framed", "No X-Frame-Options or frame-ancestors, so clickjacking may be possible.".into());
+        }
+        if d.header("x-content-type-options").is_some_and(|v| v.trim().eq_ignore_ascii_case("nosniff")) {
+            add(Good, "nosniff", "X-Content-Type-Options is set.".into());
+        } else {
+            add(Low, "No nosniff", "X-Content-Type-Options isn't set, so file types can be guessed.".into());
+        }
+        if d.header("referrer-policy").is_none() {
+            add(Info, "No Referrer-Policy", "The browser's default applies.".into());
+        }
     }
     if d.header("access-control-allow-origin").map(str::trim) == Some("*") {
         add(Info, "CORS open to all", "Any site can read this response, without the visitor's cookies.".into());
@@ -338,7 +350,15 @@ fn line(s: &str) -> String {
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub fn markdown(d: &Data, when: &str) -> String {
     let mut o = format!("# Recon: {}\n\n- URL: {}\n- Status: {}\n- Date: {when}\n", line(&d.host()), line(&d.url), d.status);
-    o += "- Method: passive, from a normal page load. These are leads to check, not confirmed vulnerabilities.\n";
+    o += if d.asked {
+        "- Method: from a normal page load, plus one more request for the headers. "
+    } else {
+        "- Method: passive, from a normal page load. "
+    };
+    o += "These are leads to check, not confirmed vulnerabilities.\n";
+    if d.status == 0 {
+        o += "- The response headers weren't looked at.\n";
+    }
     if d.proxied {
         o += "- Loaded through a proxy, which may have changed the response.\n";
     }
@@ -371,75 +391,28 @@ pub fn markdown(d: &Data, when: &str) -> String {
     o
 }
 
-#[derive(Default)]
-pub struct Recon {
-    /// (tab, url) that `data` is for, or that's being collected.
-    target: Option<(u64, String)>,
-    pub data: Option<Data>,
-}
-
-impl App {
-    pub fn recon_open(&self) -> bool {
-        let s = self.settings();
-        crate::isolate::SUPPORTED && s.testing_tools && s.sidebar_open && !s.sidebar_collapsed && s.sidebar_panel == "recon"
-    }
-
-    /// Collect for the page on screen, if the panel is showing and hasn't got it yet.
-    pub fn recon_refresh(&mut self, again: bool) {
-        if !self.recon_open() {
-            self.recon = Recon::default();
-            return;
-        }
-        let now = self
-            .active_tab()
-            .filter(|t| crate::pages::is_web(&t.url) && !t.loading && t.webview.is_some())
-            .map(|t| (t.id, t.url.clone()));
-        if now == self.recon.target && !again {
-            return;
-        }
-        self.recon = Recon { target: now.clone(), data: None };
-        self.sidebar_dirty = true;
-        #[cfg(target_os = "linux")]
-        if let Some((tab, _)) = now {
-            let proxied = self.active_tab().is_some_and(|t| self.proxied(t));
-            self.with_active_webview(|wv| crate::lin::recon(wv, tab, proxied, self.proxy.clone()));
-        }
-    }
-
-    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
-    pub fn on_recon(&mut self, tab: u64, data: Data) {
-        // Too late if the tab moved on in the meantime.
-        if self.recon.target.as_ref().is_some_and(|(t, u)| *t == tab && *u == data.url) {
-            self.recon.data = Some(data);
-            self.sidebar_dirty = true;
-        }
-    }
-
-    pub fn recon_json(&self) -> Value {
-        let Some(d) = &self.recon.data else { return json!({ "waiting": self.recon.target.is_some() }) };
-        if d.status == 0 && d.headers.is_empty() {
-            return json!({ "failed": true });
-        }
-        let headers: Vec<_> = d.headers.iter().filter(|(n, _)| !n.eq_ignore_ascii_case("set-cookie")).collect();
-        json!({
-            "url": d.url, "host": d.host(), "status": d.status, "proxied": d.proxied,
-            "findings": analyse(d), "headers": headers, "cookies": d.cookies, "cert": d.cert, "page": d.page,
-        })
-    }
-
-    /// Put the report on the clipboard.
-    pub fn recon_copy(&self) {
-        #[cfg(target_os = "linux")]
-        if let Some(d) = self.recon.data.as_ref().filter(|d| d.status != 0) {
-            let when = crate::shield::format_local_time();
-            gtk::Clipboard::get(&gtk::gdk::SELECTION_CLIPBOARD).set_text(&markdown(d, &when));
-        }
-    }
+/// Everything a panel shows. Page text in it still has to be escaped wherever that matters.
+pub fn view(d: &Data) -> Value {
+    let headers: Vec<_> = d.headers.iter().filter(|(n, _)| !n.eq_ignore_ascii_case("set-cookie")).collect();
+    json!({
+        "url": d.url, "host": d.host(), "status": d.status, "proxied": d.proxied,
+        "findings": analyse(d), "headers": headers, "cookies": d.cookies, "cert": d.cert, "page": d.page,
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unseen_headers_are_not_called_missing() {
+        let mut d = data("https://shop.example/", &[]);
+        d.status = 0;
+        assert!(analyse(&d).is_empty(), "{:?}", analyse(&d));
+        d.page.meta_csp = "script-src *".into();
+        assert!(level(&d, "Weak Content-Security-Policy").is_some());
+        assert!(markdown(&d, "today").contains("weren't looked at"));
+    }
 
     fn data(url: &str, headers: &[(&str, &str)]) -> Data {
         Data { url: url.into(), status: 200, headers: headers.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect(), ..Default::default() }

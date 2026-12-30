@@ -55,6 +55,8 @@ class Web(private val app: MainActivity) {
     /** Secure only because the user said so: not something to show a padlock for. */
     fun isUnverified(host: String) = accepted.any { it.first == host }
 
+    fun acceptedCert(host: String) = accepted.firstOrNull { it.first == host }?.second
+
     val canBePrivate get() = WebViewFeature.isFeatureSupported(WebViewFeature.MULTI_PROFILE)
 
     init {
@@ -169,6 +171,7 @@ class Web(private val app: MainActivity) {
     val listsLoaded = CountDownLatch(1)
 
     private fun blocks(r: WebResourceRequest, page: String): Boolean {
+        if (app.proxy.on) return false // testing wants to see everything, as on the desktop
         listsLoaded.await(3, TimeUnit.SECONDS)
         return Core.blocks(r.url.toString(), page, r.requestHeaders["Accept"].orEmpty())
     }
@@ -184,7 +187,7 @@ class Web(private val app: MainActivity) {
             if (!mainFrame || origin.host.isNullOrEmpty()) return@addWebMessageListener
             val m = runCatching { JSONObject(message.data.orEmpty()) }.getOrNull() ?: return@addWebMessageListener
             // Pages can send anything here. All it can get them is their own ads hidden.
-            val css = when (m.optString("cmd")) {
+            val css = if (app.proxy.on) "" else when (m.optString("cmd")) {
                 "cosmetic_init" -> Core.pageCss(tab.id, "$origin/")
                 "cosmetic_ids" -> Core.genericCss(tab.id, "$origin/", message.data.orEmpty())
                 else -> ""
@@ -232,7 +235,7 @@ class Web(private val app: MainActivity) {
 
         override fun doUpdateVisitedHistory(view: WebView, url: String, reload: Boolean) {
             tab.url = url
-            if (!tab.private && !reload && tab.error == null && url.startsWith("http")) app.store.visit(url, view.title.orEmpty().takeIf { it != url }.orEmpty())
+            if (!tab.private && !app.proxy.on && !reload && tab.error == null && url.startsWith("http")) app.store.visit(url, view.title.orEmpty().takeIf { it != url }.orEmpty())
             app.changed(tab)
         }
 
@@ -247,13 +250,15 @@ class Web(private val app: MainActivity) {
             if (!r.isForMainFrame) return
             val url = r.url.toString()
             val detail = when (e.errorCode) {
+                ERROR_PROXY_AUTHENTICATION -> "The proxy wants a user name and password, which isn't supported yet."
                 ERROR_HOST_LOOKUP -> "${r.url.host} couldn't be found. Check the address and your connection."
                 ERROR_CONNECT -> "${r.url.host} refused the connection."
                 ERROR_TIMEOUT -> "${r.url.host} took too long to answer."
                 ERROR_FAILED_SSL_HANDSHAKE -> "${r.url.host} couldn't make a secure connection."
                 else -> e.description.toString()
             }
-            fail(PageError("Page didn't load", detail, url))
+            val proxy = if (app.proxy.on) "\n\nThe proxy is on (${app.proxy.address}). If it isn't running or can't be reached, nothing loads." else ""
+            fail(PageError("Page didn't load", detail + proxy, url))
         }
 
         override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, e: SslError) {
@@ -269,7 +274,7 @@ class Web(private val app: MainActivity) {
                 SslError.SSL_NOTYETVALID -> "its certificate isn't valid yet"
                 SslError.SSL_IDMISMATCH -> "its certificate is for a different site"
                 else -> "its certificate isn't from an authority this phone trusts"
-            }
+            } + if (app.proxy.on) ".\n\nThe proxy is on. Burp and similar tools make their own certificates, so this is expected until you install theirs: Android Settings, search for \"CA certificate\"" else ""
             // Home servers sign their own certificates. On the internet this is a warning to heed.
             val proceed = if (cert != null && isLocal(host)) ({ accepted.add(Pair(host, cert)); app.load(tab, tab.error?.url ?: e.url) }) else null
             fail(PageError("Connection isn't private", "$host may be someone pretending to be it: $why.", e.url, proceed))
@@ -319,7 +324,7 @@ class Web(private val app: MainActivity) {
         override fun onReceivedTitle(view: WebView, title: String?) {
             if (tab.error != null) return
             tab.title = title.orEmpty()
-            if (!tab.private && view.url != null) app.store.retitle(view.url!!, tab.title)
+            if (!tab.private && !app.proxy.on && view.url != null) app.store.retitle(view.url!!, tab.title)
             app.changed(tab)
         }
 
@@ -355,7 +360,7 @@ class Web(private val app: MainActivity) {
             web.destroy()
         }
 
-        private fun x509(c: SslCertificate): X509Certificate? {
+        fun x509(c: SslCertificate): X509Certificate? {
             if (Build.VERSION.SDK_INT >= 29) return c.x509Certificate
             val der = SslCertificate.saveState(c)?.getByteArray("x509-certificate") ?: return null
             return runCatching { CertificateFactory.getInstance("X.509").generateCertificate(der.inputStream()) as X509Certificate }.getOrNull()

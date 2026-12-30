@@ -3,6 +3,8 @@
 
 #![allow(dead_code)] // shared files carry a few desktop-only functions
 
+#[path = "../../../src/recon.rs"]
+pub mod recon;
 #[path = "../../../src/release.rs"]
 pub mod release;
 #[path = "../../../src/shared.rs"]
@@ -193,6 +195,32 @@ export!(Java_io_github_jumpy224_jumpbox_Core_pageScript(env) -> jstring {
     give(&env, &js)
 });
 
+/// `page` is what the recon script returned, so the website has a say in it. If it makes no sense
+/// it's left out rather than losing the rest.
+fn recon_data(data: &str, page: &str) -> recon::Data {
+    let mut d: recon::Data = serde_json::from_str(data).unwrap_or_default();
+    d.page = serde_json::from_str(page).unwrap_or_default();
+    d
+}
+
+export!(Java_io_github_jumpy224_jumpbox_Core_reconScript(env) -> jstring {
+    let _ = &mut env;
+    give(&env, recon::SCRIPT)
+});
+
+// `data`: recon::Data as JSON, without the page. Returns recon::view as JSON.
+export!(Java_io_github_jumpy224_jumpbox_Core_reconView(env, data: JString<'l>, page: JString<'l>) -> jstring {
+    let (data, page) = (text(&mut env, &data), text(&mut env, &page));
+    let v = catch_unwind(|| recon::view(&recon_data(&data, &page)).to_string()).unwrap_or_default();
+    give(&env, &v)
+});
+
+export!(Java_io_github_jumpy224_jumpbox_Core_reconReport(env, data: JString<'l>, page: JString<'l>, now: JString<'l>) -> jstring {
+    let (data, page, now) = (text(&mut env, &data), text(&mut env, &page), text(&mut env, &now));
+    let v = catch_unwind(|| recon::markdown(&recon_data(&data, &page), &now)).unwrap_or_default();
+    give(&env, &v)
+});
+
 /// The update that passed its checks. Kept here so the app can only ever download that one.
 static UPDATE: Mutex<Option<release::Manifest>> = Mutex::new(None);
 
@@ -249,6 +277,21 @@ mod tests {
         assert_eq!(request_types("https://a.example/px", "image/avif,image/webp,*/*"), ["image"]);
         assert_eq!(request_types("https://a.example/api", "*/*"), ["script", "xmlhttprequest"]);
         assert_eq!(request_types("not a url", ""), ["script", "xmlhttprequest"]);
+    }
+
+    #[test]
+    fn recon_reads_what_the_app_sends() {
+        let data = r#"{"url":"https://a.example/","status":200,"asked":true,"headers":[["Server","nginx/1.2"]],
+            "cookies":[{"name":"sessionid","domain":"a.example","secure":true,"http_only":false,"same_site":"Lax"}],
+            "cert":{"subject":"CN=a","days_left":3}}"#;
+        let d = recon_data(data, "\"not a page\"");
+        assert_eq!((d.status, d.headers.len(), d.cookies.len()), (200, 1, 1));
+        let v = recon::view(&d);
+        let titles: Vec<&str> = v["findings"].as_array().unwrap().iter().filter_map(|f| f["title"].as_str()).collect();
+        for t in ["Session cookie not locked down", "Software revealed", "Certificate expires soon", "No HSTS"] {
+            assert!(titles.contains(&t), "{t}: {titles:?}");
+        }
+        assert_eq!(recon_data(data, r#"{"libraries":["jQuery 1"]}"#).page.libraries.len(), 1);
     }
 
     #[test]

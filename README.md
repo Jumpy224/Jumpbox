@@ -20,10 +20,14 @@ Windows 10/11 already include the WebView2 runtime.
 interface, draws pages with Android System WebView, and shares the ad blocker, the page script and
 the address rules with the desktop version (`android/core` compiles them from `src/`).
 
-It has tabs, private tabs with separate cookies, ad blocking, bookmarks, history, downloads, find
-in page, desktop sites, dark/light themes and signed self-updates, and can be your default browser. It doesn't have tab
-groups or the testing tools yet, websites can't use the camera, microphone or
-location, and ads sent over websockets aren't blocked.
+It has tabs, tab groups, private tabs with separate cookies, ad blocking, bookmarks, history,
+downloads, find in page, desktop sites, dark/light themes and signed self-updates, and can be your
+default browser. Websites can't use the camera, microphone or location yet, and ads sent over
+websockets aren't blocked.
+
+The testing tools differ from the desktop's in two ways, because of what Android allows. The proxy
+is for every tab or none. And recon can't see a page's response headers, so it offers to request
+the page once more to check them.
 
 Install it from `jumpbox-android.apk` on the releases page.
 

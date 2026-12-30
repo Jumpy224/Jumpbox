@@ -9,7 +9,9 @@ import java.io.File
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
-class Entry(val url: String, var title: String, val time: Long)
+class Entry(val url: String, var title: String, val time: Long, val group: Long = 0)
+
+class SavedTabs(val tabs: List<Entry>, val active: Int, val groups: JSONArray?)
 
 /** Settings, bookmarks, history and the open tabs. Private tabs never reach this class. */
 class Store(context: Context) {
@@ -36,6 +38,13 @@ class Store(context: Context) {
         get() = prefs.getBoolean("update_waiting", false)
         // Written straight away: Android may close the app the moment the permission changes.
         set(v) { prefs.edit().putBoolean("update_waiting", v).commit() }
+    /** Recon and the proxy, in the menu. */
+    var testingTools by Flag("testing_tools", true)
+    var proxyAddress by Text("proxy_address", "127.0.0.1:8080")
+    var proxyOn: Boolean
+        get() = prefs.getBoolean("proxy_on", false)
+        // Written straight away: forgetting it would mean going direct after a restart.
+        set(v) { prefs.edit().putBoolean("proxy_on", v).commit() }
     var updateCheck by Flag("update_check", true)
     var lastUpdateCheck: Long
         get() = prefs.getLong("last_update_check", 0)
@@ -89,15 +98,15 @@ class Store(context: Context) {
         return !had
     }
 
-    fun saveTabs(tabs: List<Entry>, active: Int) {
-        val o = JSONObject().put("active", active).put("tabs", json(tabs)).toString()
+    fun saveTabs(tabs: List<Entry>, active: Int, groups: JSONArray) {
+        val o = JSONObject().put("active", active).put("tabs", json(tabs)).put("groups", groups).toString()
         disk.execute { write("tabs.json", o) }
     }
 
-    fun loadTabs(): Pair<List<Entry>, Int> {
+    fun loadTabs(): SavedTabs {
         val o = runCatching { JSONObject(String(AtomicFile(File(dir, "tabs.json")).readFully())) }.getOrNull()
-            ?: return Pair(emptyList(), 0)
-        return Pair(entries(o.optJSONArray("tabs")), o.optInt("active"))
+            ?: return SavedTabs(emptyList(), 0, null)
+        return SavedTabs(entries(o.optJSONArray("tabs")), o.optInt("active"), o.optJSONArray("groups"))
     }
 
     /** Wait for everything to be on disk. */
@@ -106,14 +115,14 @@ class Store(context: Context) {
     }
 
     private fun json(list: List<Entry>) = JSONArray().also { a ->
-        for (e in list) a.put(JSONObject().put("url", e.url).put("title", e.title).put("time", e.time))
+        for (e in list) a.put(JSONObject().put("url", e.url).put("title", e.title).put("time", e.time).apply { if (e.group != 0L) put("group", e.group) })
     }
 
     private fun entries(a: JSONArray?): MutableList<Entry> {
         val out = ArrayList<Entry>()
         for (i in 0 until (a?.length() ?: 0)) {
             val o = a!!.optJSONObject(i) ?: continue
-            out.add(Entry(o.optString("url"), o.optString("title"), o.optLong("time")))
+            out.add(Entry(o.optString("url"), o.optString("title"), o.optLong("time"), o.optLong("group")))
         }
         return out
     }

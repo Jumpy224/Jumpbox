@@ -141,6 +141,10 @@ class Screens(private val app: MainActivity) {
                 add(R.drawable.i_search, "Find in page") { app.openFind() }
                 body.addView(ui.item(ui.drawable(R.drawable.i_desktop), "Desktop site", end = ui.text(if (tab.desktop) "On" else "Off", 14, p.muted).apply { setPadding(0, 0, ui.dp(8), 0) }, click = act { app.web.switchDesktop(tab) }))
             }
+            if (store.testingTools) {
+                if (page && tab.error == null && tab.web != null) add(R.drawable.i_scan, "Recon") { recon(tab) }
+                body.addView(ui.item(ui.drawable(R.drawable.i_proxy), "Proxy", end = ui.text(if (app.proxy.on) "On" else "Off", 14, if (app.proxy.on) Groups.COLORS.getValue("orange") else p.muted).apply { setPadding(0, 0, ui.dp(8), 0) }, click = act { proxy() }))
+            }
             add(R.drawable.i_settings, "Settings") { settings() }
         }
     }
@@ -196,14 +200,18 @@ class Screens(private val app: MainActivity) {
 
     fun tabs(private: Boolean): View {
         val list = app.tabs.filter { it.private == private }
-        val grid = GridLayout(app).apply {
-            columnCount = (resources.displayMetrics.widthPixels / ui.dp(170)).coerceIn(2, 6)
-            setPadding(ui.dp(6), ui.dp(6), ui.dp(6), ui.dp(6))
+        val body = ui.column().apply { setPadding(ui.dp(6), ui.dp(6), ui.dp(6), ui.dp(6)) }
+        if (list.isEmpty()) body.addView(ui.note(if (private) "No private tabs open." else "No tabs open.").apply { gravity = Gravity.CENTER })
+        // Groups are already kept together, so each run of tabs is either one group or none.
+        var at = 0
+        while (at < list.size) {
+            val run = list.drop(at).takeWhile { it.group == list[at].group }
+            val g = app.groups.find(list[at].group)
+            if (g != null) body.addView(header(g, run), ui.lp(MATCH_PARENT, 48).apply { setMargins(ui.dp(6), ui.dp(8), ui.dp(6), ui.dp(2)) })
+            if (g?.collapsed != true) body.addView(cards(run, g))
+            at += run.size
         }
-        val cols = grid.columnCount
-        for (t in list) grid.addView(card(t), cell())
-        for (i in list.size until cols) grid.addView(View(app), cell().apply { height = 1 })
-        val body = if (list.isEmpty()) ui.note(if (private) "No private tabs open." else "No tabs open.").apply { gravity = Gravity.CENTER } else grid
+        if (list.size > 2 && app.groups.all.none { it.private == private }) body.addView(ui.note("Hold a tab to put it in a group.").apply { gravity = Gravity.CENTER })
 
         fun side(label: String, on: Boolean, to: Boolean) = ui.text(label, 14, if (on) (if (to) p.private else p.accent) else p.muted, true).apply {
             gravity = Gravity.CENTER
@@ -225,9 +233,99 @@ class Screens(private val app: MainActivity) {
             addView(ui.iconButton(R.drawable.i_close, "Close tab list") { app.closeOverlay() }, ui.lp(44, 44))
         }
         return ui.column().apply {
-            addView(ScrollView(app).apply { addView(body) }, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+            addView(ScrollView(app).apply {
+                addView(body)
+                // Changing something draws the list again: stay where the user was.
+                val y = tabScroll
+                post { scrollTo(0, y) }
+                setOnScrollChangeListener { _, _, now, _, _ -> tabScroll = now }
+            }, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
             addView(bottom)
         }
+    }
+
+    private var tabScroll = 0
+
+    private fun cards(list: List<Tab>, g: Group?): View {
+        val grid = GridLayout(app)
+        grid.columnCount = (app.resources.displayMetrics.widthPixels / ui.dp(170)).coerceIn(2, 6)
+        for (t in list) grid.addView(card(t, g), cell())
+        for (i in list.size until grid.columnCount) grid.addView(View(app), cell().apply { height = 1 })
+        return grid
+    }
+
+    private fun header(g: Group, list: List<Tab>) = ui.row().apply {
+        val color = Groups.COLORS.getValue(g.color)
+        background = ui.press(ui.round(p.surface, 14))
+        setPadding(ui.dp(14), 0, ui.dp(2), 0)
+        addView(View(app).apply { background = ui.round(color, 6) }, ui.lp(12, 12).apply { marginEnd = ui.dp(12) })
+        addView(ui.text(g.label(), 15, p.text, true), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+        addView(ui.text(if (list.size == 1) "1 tab" else "${list.size} tabs", 13, p.muted))
+        addView(ui.icon(if (g.collapsed) R.drawable.i_down else R.drawable.i_up, p.muted), ui.lp(18, 18).apply { marginStart = ui.dp(8) })
+        addView(ui.iconButton(R.drawable.i_menu, "Options for ${g.label()}", p.muted) { groupMenu(g) }, ui.lp(40, 44))
+        contentDescription = "Group ${g.label()}"
+        setOnClickListener {
+            g.collapsed = !g.collapsed
+            app.saveSoon()
+            app.openOverlay(tabs(g.private))
+        }
+        setOnLongClickListener { groupMenu(g); true }
+    }
+
+    private fun groupMenu(g: Group) {
+        fun again() = app.openOverlay(tabs(g.private))
+        ui.sheet { d, body ->
+            fun add(icon: Int, label: String, f: () -> Unit) = body.addView(ui.item(ui.drawable(icon), label) { d.dismiss(); f() })
+            val dots = ui.row().apply { setPadding(ui.dp(12), ui.dp(4), ui.dp(12), ui.dp(8)) }
+            for ((name, color) in Groups.COLORS) {
+                val dot = View(app).apply {
+                    background = ui.press(ui.round(color, 17, if (name == g.color) p.text else 0))
+                    contentDescription = name.replaceFirstChar { it.uppercase() }
+                    setOnClickListener { g.color = name; app.saveSoon(); d.dismiss(); again() }
+                }
+                dots.addView(dot, ui.lp(34, 34).apply { marginStart = ui.dp(6); marginEnd = ui.dp(6) })
+            }
+            body.addView(dots)
+            add(R.drawable.i_edit, "Rename group") { ask("Rename group", g.name, "Name") { app.groups.rename(g, it); again() } }
+            add(R.drawable.i_plus, "New tab in group") {
+                app.closeOverlay()
+                g.collapsed = false
+                app.addTab("", g.private, after = app.groups.tabs(g).lastOrNull())
+            }
+            add(R.drawable.i_folder, "Ungroup") { app.groups.ungroup(g); again() }
+            add(R.drawable.i_trash, "Close group") {
+                val n = app.groups.tabs(g).size
+                val close = { app.closeOverlay(); app.groups.close(g) }
+                if (n < 2) close() else AlertDialog.Builder(app).setTitle("Close $n tabs?")
+                    .setPositiveButton("Close") { _, _ -> close() }.setNegativeButton("Cancel", null).show()
+            }
+        }
+    }
+
+    /** Hold a tab in the list. */
+    private fun tabMenu(t: Tab) {
+        fun again() = app.openOverlay(tabs(t.private))
+        ui.sheet { d, body ->
+            fun add(icon: Drawable, label: String, f: () -> Unit) = body.addView(ui.item(icon, label) { d.dismiss(); f() })
+            body.addView(ui.note(t.label()).apply { maxLines = 1 })
+            add(ui.drawable(R.drawable.i_folder), "New group…") { ask("New group", "", "Name (optional)") { app.groups.create(t, it); again() } }
+            for (g in app.groups.all) if (g.private == t.private && g.id != t.group) {
+                add(ui.round(Groups.COLORS.getValue(g.color), 12), "Move to ${g.label()}") { app.groups.move(t, g); again() }
+            }
+            if (t.group != null) add(ui.drawable(R.drawable.i_close), "Remove from group") { app.groups.move(t, null); again() }
+            add(ui.drawable(R.drawable.i_trash), "Close tab") { app.close(t); again() }
+        }
+    }
+
+    private fun ask(title: String, now: String, hint: String, message: String? = null, done: (String) -> Unit) {
+        val e = EditText(app).apply { setText(now); this.hint = hint; isSingleLine = true; setSelectAllOnFocus(true); contentDescription = title }
+        val d = AlertDialog.Builder(app).setTitle(title).setMessage(message)
+            .setView(ui.column(e).apply { setPadding(ui.dp(22), ui.dp(4), ui.dp(22), 0) })
+            .setPositiveButton("Save") { _, _ -> done(e.text.toString()) }
+            .setNegativeButton("Cancel", null).create()
+        d.window?.setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
+        d.show()
+        e.requestFocus()
     }
 
     private fun cell() = GridLayout.LayoutParams().apply {
@@ -236,7 +334,7 @@ class Screens(private val app: MainActivity) {
         setMargins(ui.dp(6), ui.dp(6), ui.dp(6), ui.dp(6))
     }
 
-    private fun card(t: Tab): View {
+    private fun card(t: Tab, g: Group? = null): View {
         val top = ui.row().apply {
             setPadding(ui.dp(10), 0, 0, 0)
             addView(ImageView(app).apply { setImageDrawable(icon(t)) }, ui.lp(16, 16).apply { marginEnd = ui.dp(8) })
@@ -258,7 +356,8 @@ class Screens(private val app: MainActivity) {
             }
         }
         return ui.column().apply {
-            background = ui.round(p.surface, 14, if (app.isActive(t)) (if (t.private) p.private else p.accent) else 0)
+            val edgeColor = g?.let { Groups.COLORS.getValue(it.color) } ?: if (t.private) p.private else p.accent
+            background = ui.round(p.surface, 14, if (app.isActive(t)) edgeColor else 0)
             foreground = ui.press(radius = 14)
             clipToOutline = true
             val edge = ui.dp(1.5)
@@ -267,6 +366,7 @@ class Screens(private val app: MainActivity) {
             addView(picture, ui.lp(MATCH_PARENT, 170))
             contentDescription = t.label()
             setOnClickListener { app.show(t); app.closeOverlay() }
+            setOnLongClickListener { tabMenu(t); true }
         }
     }
 
@@ -328,7 +428,7 @@ class Screens(private val app: MainActivity) {
     private fun open(url: String) {
         app.closeOverlay()
         val t = app.active
-        if (t != null && t.isHome) app.load(t, url) else app.addTab(url, t?.private == true, after = t)
+        if (t != null && t.isHome) app.load(t, url) else app.addTab(url, t?.private == true, after = t, join = false)
     }
 
     private fun bookmarks() = entries("Bookmarks", { store.bookmarks.toList() }, { it.url.removePrefix("https://") },
@@ -358,6 +458,121 @@ class Screens(private val app: MainActivity) {
         }
         fill()
         app.openOverlay(screen("Downloads", ScrollView(app).apply { addView(body) }, ui.iconButton(R.drawable.i_reload, "Refresh") { fill() }))
+    }
+
+    // ---------------------------------------------------------------- testing tools
+
+    private fun proxy() {
+        ui.sheet { d, body ->
+            body.addView(ui.heading("PROXY"))
+            if (!app.proxy.supported) {
+                body.addView(ui.note("The proxy needs a newer WebView. Update Android System WebView from the Play Store."))
+                return@sheet
+            }
+            body.addView(ui.toggle("Send every tab through the proxy", null, app.proxy.on) { on -> d.dismiss(); app.proxy.set(on) })
+            body.addView(ui.item(null, "Address", app.proxy.address) {
+                d.dismiss()
+                ask("Proxy address", app.proxy.address, "192.168.1.5:8080", "For Burp on your computer, use the computer's address, and let Burp listen on all interfaces.") { typed ->
+                    val a = Proxy.clean(typed)
+                    if (a == null) Toast.makeText(app, "That should look like 192.168.1.5:8080", Toast.LENGTH_LONG).show()
+                    else if (app.proxy.on) app.proxy.set(true, a)
+                    else store.proxyAddress = a
+                    proxy()
+                }
+            })
+            body.addView(ui.note("For https sites, install the proxy's certificate in Android's settings. If the proxy isn't running, pages fail rather than go direct.\n\nWhile it's on, ads aren't blocked and pages aren't added to history. Downloads, video calls (WebRTC), filter lists and Jumpbox's own updates don't go through it."))
+        }
+    }
+
+    private fun recon(tab: Tab) {
+        val r = Recon(app, tab, tab.web ?: return)
+        r.collect { if (app.isActive(tab) && tab.url == r.url) showRecon(r) }
+    }
+
+    private val openSections = hashSetOf("Findings")
+
+    private fun showRecon(r: Recon, problem: String? = null) {
+        val v = r.view()
+        val body = ui.column().apply { setPadding(0, 0, 0, ui.dp(24)) }
+        val status = v.optInt("status")
+        body.addView(ui.text(v.optString("host"), 17, p.text, true).apply { setPadding(ui.dp(18), ui.dp(6), ui.dp(18), 0) })
+        body.addView(ui.note((if (status > 0) "Status $status. " else "") + (if (v.optBoolean("proxied")) "Loaded through the proxy. " else "") + "These are leads to check, not confirmed vulnerabilities."))
+        if (!r.hasHeaders) {
+            body.addView(ui.note(problem?.let { "Couldn't get the headers: $it" } ?: "Android doesn't show Jumpbox a page's headers, so security headers aren't checked yet. This asks the site for the page once more."))
+            val b = ui.button("Get headers", true) {}
+            b.setOnClickListener {
+                b.text = "Asking…"
+                b.isEnabled = false
+                r.getHeaders { wrong -> if (app.isActive(r.tab)) showRecon(r, wrong) }
+            }
+            body.addView(b, ui.lp(WRAP_CONTENT, WRAP_CONTENT).apply { setMargins(ui.dp(18), ui.dp(4), 0, ui.dp(8)) })
+        }
+
+        fun section(name: String, rows: List<View>) {
+            if (rows.isEmpty()) return
+            val inside = ui.column(*rows.toTypedArray()).apply { visibility = if (name in openSections) View.VISIBLE else View.GONE }
+            val arrow = ui.icon(if (name in openSections) R.drawable.i_up else R.drawable.i_down, p.muted).apply { layoutParams = ui.lp(18, 18) }
+            body.addView(ui.item(null, name, end = ui.row(ui.text("${rows.size}  ", 13, p.muted), arrow).apply { setPadding(0, 0, ui.dp(8), 0) }) {
+                val open = inside.visibility != View.VISIBLE
+                if (open) openSections.add(name) else openSections.remove(name)
+                inside.visibility = if (open) View.VISIBLE else View.GONE
+                arrow.setImageResource(if (open) R.drawable.i_up else R.drawable.i_down)
+            })
+            body.addView(inside)
+        }
+        // The site wrote most of this. It's only ever shown as plain text.
+        fun line(s: String) = ui.text(s, 13, p.muted, lines = 0).apply { setPadding(ui.dp(18), ui.dp(4), ui.dp(18), ui.dp(4)); setTextIsSelectable(true) }
+        fun strings(a: org.json.JSONArray?) = (0 until (a?.length() ?: 0)).map { a!!.optString(it) }
+        fun objects(a: org.json.JSONArray?) = (0 until (a?.length() ?: 0)).mapNotNull { a!!.optJSONObject(it) }
+
+        val findings = objects(v.optJSONArray("findings"))
+        fun finding(f: org.json.JSONObject): View {
+            val level = f.optString("level")
+            val (back, front) = when (level) {
+                "high" -> Pair(p.bad, 0xffffffff.toInt())
+                "medium" -> Pair(Groups.COLORS.getValue("orange"), 0xff1c1206.toInt())
+                "low" -> Pair(Groups.COLORS.getValue("yellow"), 0xff1c1206.toInt())
+                "good" -> Pair(p.surface2, p.accent)
+                else -> Pair(p.surface2, p.muted)
+            }
+            val tag = ui.text(level.replaceFirstChar { it.uppercase() }, 11, front, true).apply { gravity = Gravity.CENTER; background = ui.round(back, 6); setPadding(0, ui.dp(2), 0, ui.dp(2)) }
+            val words = ui.column(ui.text(f.optString("title"), 14.5, p.text, true, 0), ui.text(f.optString("detail"), 13, p.muted, lines = 0))
+            return ui.row().apply {
+                gravity = Gravity.TOP
+                setPadding(ui.dp(18), ui.dp(7), ui.dp(18), ui.dp(7))
+                addView(tag, ui.lp(60, WRAP_CONTENT).apply { marginEnd = ui.dp(12); topMargin = ui.dp(1) })
+                addView(words, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            }
+        }
+        val page = v.optJSONObject("page") ?: org.json.JSONObject()
+        section("Findings", findings.filter { it.optString("level") != "good" }.map(::finding))
+        section("Passed", findings.filter { it.optString("level") == "good" }.map(::finding))
+        val headers = v.optJSONArray("headers")
+        section("Headers", (0 until (headers?.length() ?: 0)).map { i -> headers!!.getJSONArray(i).let { line("${it.optString(0)}: ${it.optString(1)}") } })
+        section("Cookies", objects(v.optJSONArray("cookies")).map { c ->
+            line(c.optString("name") + "\n" + listOfNotNull(c.optString("domain"), "Secure".takeIf { c.optBoolean("secure") }, "HttpOnly".takeIf { c.optBoolean("http_only") }, "SameSite=${c.optString("same_site")}", if (c.optBoolean("persistent")) "persistent" else "session only").joinToString(" · "))
+        } + if (r.hasCookies) emptyList() else listOf(line("Cookies can only be read with a newer WebView.")))
+        v.optJSONObject("cert")?.let { c ->
+            section("Certificate", listOfNotNull(
+                "This is the proxy's certificate, not the site's.".takeIf { v.optBoolean("proxied") },
+                "Subject: ${c.optString("subject")}", "Issuer: ${c.optString("issuer")}",
+                "Valid: ${c.optString("from")} to ${c.optString("until")} (${c.optLong("days_left")} days left)",
+                "Names: ${strings(c.optJSONArray("names")).joinToString(", ")}",
+            ).map(::line))
+        }
+        section("Forms", objects(page.optJSONArray("forms")).map { f ->
+            line("${f.optString("method")} ${f.optString("action")}\n" + objects(f.optJSONArray("fields")).joinToString(", ") { "${it.optString("name").ifEmpty { "(no name)" }}: ${it.optString("kind")}" })
+        })
+        section("Scripts", objects(page.optJSONArray("scripts")).map { line(it.optString("src") + if (it.optBoolean("integrity")) " (integrity)" else "") } +
+            line("Inline scripts: ${page.optInt("inline_scripts")}. Inline event handlers: ${page.optInt("inline_handlers")}."))
+        section("Frames", strings(page.optJSONArray("frames")).map(::line))
+        section("Other hosts", strings(page.optJSONArray("hosts")).map(::line))
+        section("Libraries", (strings(page.optJSONArray("libraries")) + page.optString("generator")).filter { it.isNotEmpty() }.map(::line))
+        section("Local storage keys", strings(page.optJSONArray("storage_keys")).map(::line))
+        section("HTML comments", strings(page.optJSONArray("comments")).map(::line))
+        app.openOverlay(screen("Recon", ScrollView(app).apply { addView(body) },
+            ui.iconButton(R.drawable.i_copy, "Copy report") { app.copy(r.report()) },
+            ui.iconButton(R.drawable.i_reload, "Read again") { recon(r.tab) }))
     }
 
     // ---------------------------------------------------------------- settings
@@ -413,6 +628,12 @@ class Screens(private val app: MainActivity) {
             app.tabs.filter { !it.private }.forEach { t -> t.web?.let { app.web.cookies(false).setAcceptThirdPartyCookies(it, on) } }
         })
         body.addView(ui.item(null, "Clear browsing data") { clearData() })
+
+        body.addView(ui.heading("TESTING"))
+        body.addView(ui.toggle("Testing tools", "Recon and a proxy for Burp, in the menu", store.testingTools) { on ->
+            store.testingTools = on
+            if (!on && app.proxy.on) app.proxy.set(false)
+        })
 
         body.addView(ui.heading("ABOUT"))
         body.addView(ui.note("Jumpbox ${BuildConfig.VERSION_NAME} for Android\nPages are drawn by Android System WebView ${WebView.getCurrentWebViewPackage()?.versionName.orEmpty()}."))

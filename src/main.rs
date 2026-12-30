@@ -23,6 +23,7 @@ mod isolate;
 mod pages;
 mod palette;
 mod recon;
+mod recon_panel;
 mod release;
 mod shared;
 mod shield;
@@ -177,7 +178,7 @@ struct App {
     last_chrome_push: Instant,
     last_chrome_state: String,
     last_sidebar_state: String,
-    recon: recon::Recon,
+    recon: recon_panel::Recon,
     update: update::State,
     /// This program's path, taken at startup (it changes meaning once we've been replaced).
     program: Option<PathBuf>,

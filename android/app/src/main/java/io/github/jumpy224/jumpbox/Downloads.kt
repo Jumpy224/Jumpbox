@@ -23,9 +23,10 @@ class Downloads(private val app: MainActivity) {
         val name = URLUtil.guessFileName(url, disposition, mime)
         val from = Uri.parse(url).host.orEmpty()
         val about = if (size > 0) "${Formatter.formatShortFileSize(app, size)} from $from" else "From $from"
+        val direct = if (app.proxy.on) "\n\nAndroid downloads it directly, not through the proxy." else ""
         AlertDialog.Builder(app)
             .setTitle("Download $name?")
-            .setMessage(if (name.endsWith(".apk", true)) "$about\n\nThis is an app. Only install it if you trust where it came from." else about)
+            .setMessage((if (name.endsWith(".apk", true)) "$about\n\nThis is an app. Only install it if you trust where it came from." else about) + direct)
             .setPositiveButton("Download") { _, _ -> app.whenAllowedToSave { start(tab, url, agent, mime, name) } }
             .setNegativeButton("Cancel", null)
             .show()

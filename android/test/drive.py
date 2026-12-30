@@ -7,6 +7,7 @@
 Small screenshots go into the output as base64 so a run can be looked at afterwards.
 """
 import base64
+import http.client
 import http.server
 import re
 import ssl
@@ -44,6 +45,11 @@ class Site(http.server.BaseHTTPRequestHandler):
         elif url.path == "/file.bin":
             body, kind = b"x" * 5000, "application/octet-stream"
             extra = [("Content-Disposition", 'attachment; filename="test file.bin"')]
+        elif url.path == "/recon":
+            extra = [("Set-Cookie", "PHPSESSID=secretvalue; Path=/"), ("X-Powered-By", "PHP/7.4.3")]
+            body = b"""<title>shop</title><meta name=viewport content="width=device-width"><h1>Shop</h1><!-- TODO remove /old-admin -->
+<form action="/login"><input name=user><input type=password name=pass></form>
+<form method=post action="/x"><input name="<img src=x onerror=document.title='XSS'>"></form><script>fetch('/report?page=/recon')</script>"""
         elif url.path == "/m" and "Mobile" not in self.headers.get("User-Agent", ""):
             # A phone address that sends computers elsewhere. That place never sends phones back.
             self.send_response(302)
@@ -299,6 +305,156 @@ def bottom_bar(style):
     check(f"the menu clears the navigation bar ({style or 'default'})", ends and ends[0] <= height - bar, f"{ends} of {height}, bar {bar}")
     tap("Settings")
     check("and Settings opens from it", sees("Search engine"))
+    back()
+
+
+class Forward(http.server.BaseHTTPRequestHandler):
+    """A small proxy, standing in for Burp. Keeps a list of what came through it."""
+    seen = []
+
+    def do_GET(self):
+        Forward.seen.append(self.path)
+        url = urllib.parse.urlparse(self.path)
+        if url.port != 8099:  # only the test site
+            return self.send_error(502)
+        c = http.client.HTTPConnection("127.0.0.1", 8099)
+        c.request("GET", url.path + ("?" + url.query if url.query else ""), headers={k: v for k, v in self.headers.items() if k.lower() != "proxy-connection"})
+        r = c.getresponse()
+        body = r.read()
+        self.send_response(r.status)
+        for k, v in r.getheaders():
+            if k.lower() not in ("connection", "transfer-encoding"):
+                self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_CONNECT(self):
+        Forward.seen.append(self.path)
+        self.send_error(502)
+
+    def log_message(self, *a):
+        pass
+
+
+def scroll_to(label, tries=6):
+    for _ in range(tries):
+        if visible(label, True):
+            return True
+        sh("input swipe 500 1500 500 700 300")
+        time.sleep(.6)
+    return False
+
+
+def tools(old):
+    """Part 3: tab groups, recon and the proxy."""
+    # --- groups
+    go(SITE + "/one")
+    for page in ("/two", "/three"):
+        tap("Menu")
+        tap("New tab", wait=1)
+        go(SITE + page)
+    tap("Tabs", wait=1.5)
+    check("it says how to make a group", sees("Hold a tab"))
+    tap("one title", long=True)
+    tap("New group…")
+    sh("input text Work")
+    tap("Save", wait=1.5)
+    check("a tab can start a group", sees("Group Work", True) and sees("1 tab", True))
+    tap("three title", long=True)
+    tap("Move to Work", wait=1.5)
+    shot("groups")
+    order = [d for _, d, _ in nodes() if d in ("one title", "two title", "three title", "Group Work")]
+    check("a tab can join it, and they sit together", order.index("three title") == order.index("one title") + 1, str(order))
+    tap("Group Work")
+    check("a group folds away", not visible("one title", True) and sees("two title", True))
+    shot("groups-folded")
+    tap("Options for Work")
+    shot("group-menu")
+    tap("Rename group")
+    sh("input text Lab")
+    tap("Save", wait=1.5)
+    check("a group can be renamed", sees("Group Lab", True))
+    back()
+    sh("input keyevent HOME")
+    time.sleep(2)
+    sh(f"am force-stop {PKG}")
+    sh(f"am start -W -n {PKG}/io.github.jumpy224.jumpbox.MainActivity")
+    time.sleep(4)
+    tap("Tabs", wait=1.5)
+    check("groups survive a restart, still folded", sees("Group Lab", True) and not visible("one title", True))
+    tap("Group Lab")
+    tap("one title", wait=3)
+    tap("Second page", long=True)
+    tap("Open in new tab", wait=3)
+    tap("Tabs", wait=1.5)
+    check("links from a grouped tab join its group", sees("3 tabs", True))
+    tap("Options for Lab")
+    tap("Close group")
+    tap("Close", wait=2)
+    tap("Tabs", wait=1.5)
+    check("a group closes together", sees("two title", True) and not visible("one title", True) and not visible("Group Lab", True))
+    back()
+
+    # --- recon
+    go(SITE + "/recon")
+    before = requests.count("/recon")
+    tap("Menu")
+    tap("Recon", wait=2)
+    shot("recon")
+    check("recon finds a password sent in the address", sees("Password in the address"))
+    check("without calling headers missing it hasn't seen", not visible("No Content-Security-Policy"))
+    check("and without asking the site for anything", requests.count("/recon") == before)
+    tap("Get headers", wait=2)
+    check("headers can be asked for", sees("No Content-Security-Policy") and requests.count("/recon") == before + 1)
+    if not old:
+        check("cookies are checked", scroll_to("Session cookie not locked down"))
+    shot("recon-headers")
+    check("nothing on the page became anything but text", not visible("XSS", True))
+    back()
+
+    # --- proxy
+    threading.Thread(target=(forward := http.server.ThreadingHTTPServer(("0.0.0.0", 8088), Forward)).serve_forever, daemon=True).start()
+    tap("Menu")
+    tap("Proxy", wait=1)
+    if visible("The proxy needs a newer WebView"):
+        print("   this WebView is too old for the proxy")
+        back()
+        return
+    tap("Address")
+    sh("input text nonsense")
+    tap("Save", wait=1)
+    check("a bad proxy address isn't taken", sees("127.0.0.1:8080", True))
+    tap("Address")
+    sh("input text 10.0.2.2:8088")
+    tap("Save", wait=1)
+    shot("proxy")
+    tap("Send every tab through the proxy", wait=4)
+    Forward.seen.clear()
+    go(SITE + "/through")
+    shot("proxy-on")
+    check("pages go through the proxy", any("/through" in p for p in Forward.seen), str(Forward.seen))
+    check("and it's obvious", sees("Address bar, proxy on", True))
+    check("ads aren't blocked while testing", any("doubleclick" in p for p in Forward.seen), str(Forward.seen))
+    sh(f"am force-stop {PKG}")
+    Forward.seen.clear()
+    seen = len(requests)
+    sh(f"am start -W -n {PKG}/io.github.jumpy224.jumpbox.MainActivity")
+    time.sleep(6)
+    direct = len(requests[seen:]) - len([p for p in Forward.seen if ":8099" in p])
+    check("a restart stays on the proxy", len(Forward.seen) > 0 and direct == 0, f"{requests[seen:]} {Forward.seen}")
+    forward.shutdown()
+    forward.server_close()
+    seen = len(requests)
+    go("10.0.2.2:8099/direct", 6)
+    shot("proxy-down")
+    check("with the proxy gone, nothing goes direct", "/direct" not in requests[seen:] and sees("The proxy is on"), str(requests[seen:]))
+    tap("Menu")
+    tap("Proxy", wait=1)
+    tap("Send every tab through the proxy", wait=4)
+    check("turning it off goes direct again", "/direct" in requests[seen:], str(requests[seen:]))
+    tap("Menu")
+    tap("History")
+    check("proxied pages stay out of history", not visible("through title"))
     back()
 
 
@@ -616,8 +772,10 @@ def main():
         browsing(old)
     if PART in ("2", "all"):
         everything_else(old)
-    if PART in ("3", "all") and not QUICK:
-        updating(sys.argv[2])
+    if PART in ("3", "all"):
+        tools(old)
+        if not QUICK:
+            updating(sys.argv[2])
 
     crash = adb("logcat", "-d", "-b", "crash")
     check("no crashes", PKG not in crash, crash[-3000:])
