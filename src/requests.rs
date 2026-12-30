@@ -338,6 +338,7 @@ mod tests {
         assert_eq!(curl(&e, true).matches("SECRET").count(), 2);
     }
 
+    #[cfg(unix)] // on Windows "bash" may be WSL's, which might not be set up
     #[test]
     fn nothing_a_page_sends_can_run() {
         // Run what comes out through a real shell, with curl replaced by something that prints.
