@@ -363,18 +363,33 @@ def closing():
     check("closing its last tab deletes it", until(lambda: not any(folder.iterdir()), 40), str(list(folder.iterdir())))
 
 
+def explain():
+    """What the machine looked like when it went wrong."""
+    print("-- what it said:", open("app.log", errors="replace").read()[-3000:])
+    print("-- profile:", *[str(f.relative_to(DATA)) for f in DATA.rglob("*") if len(f.relative_to(DATA).parts) < 4][:60], sep="\n   ")
+    print("-- ports:", [(str(f), f.read_text().split()[:1]) for f in DATA.rglob("DevToolsActivePort")])
+    q = "Get-CimInstance Win32_Process -Filter \"name='msedgewebview2.exe'\" | Where-Object {$_.CommandLine -notlike '*--type=*'} | ForEach-Object {$_.CommandLine}"
+    print("-- engine:", subprocess.run(["powershell", "-command", q], capture_output=True, text=True).stdout[:6000])
+    print("-- pages:", [(p["type"], p["url"]) for p in pages()], flush=True)
+
+
 def main():
     subprocess.run([r"C:\Program Files\Git\usr\bin\openssl.exe", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "30", "-subj", "/CN=not trusted", "-keyout", "k.pem", "-out", "c.pem"], check=True, capture_output=True)
     threading.Thread(target=http.server.ThreadingHTTPServer(("127.0.0.1", 8099), Site).serve_forever, daemon=True).start()
-    app = subprocess.Popen([sys.argv[1]], env={**os.environ, "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": "--remote-debugging-port=0"})
+    app = subprocess.Popen([sys.argv[1]], env={**os.environ, "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": "--remote-debugging-port=0"}, stdout=open("app.log", "w"), stderr=subprocess.STDOUT)
     try:
         check("Jumpbox starts", ui("chrome") is not None)
+        if failed:
+            explain()
+            sys.exit(1)
         for part in (permissions, requests, recon, sessions, proxy, closing, everywhere, security):
             print("--", part.__name__, flush=True)
             try:
                 part()
             except Exception as e:
                 check(f"{part.__name__} runs to the end", False, repr(e))
+        if failed:
+            explain()
         check("Jumpbox is still running", app.poll() is None, str(app.poll()))
     finally:
         app.kill()
