@@ -48,7 +48,7 @@ class Site(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             return
         elif url.path in ("/m", "/m2", "/www", "/www2"):
-            body = f"<title>at {url.path}</title><h1>at {url.path}</h1><script>fetch('/report?host='+location.hostname+'&page={url.path}')</script><p><a href='/www2'>Go on</a></p>".encode()
+            body = f"<title>at {url.path}</title><h1>at {url.path}</h1><script>fetch('/report?host='+location.hostname+'&page={url.path}')</script><p><a href='/www2' style='font-size:90px;display:block'>Go on</a></p>".encode()
         elif url.path in ("/sticky", "/fresh"):
             # Like many sites: a different page for phones, chosen by the browser's name.
             # /sticky also says "nothing changed" whenever asked, whoever is asking.
