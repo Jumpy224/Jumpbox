@@ -207,7 +207,7 @@ def permissions():
     check("and the question goes away", until(lambda: not asked()))
     run(tab(SITE), "said='';place()")
     check("it can't ask again", until(lambda: said() == "place no 1") and not asked())
-    run(tab(SITE), "paste()")
+    run(tab(SITE), "void paste()")
     q = until(asked)
     check("and for the clipboard", q == SITE + " wants to read what you've copied", q)
     answer("block")
@@ -238,6 +238,18 @@ def requests():
     check("and the command does the same thing", (r.get("method"), r.get("body"), r.get("test")) == ("POST", '{"a":1}', "it's") and "sid=" in r.get("cookie", ""), f"{r} {curl}")
 
 
+def probe():
+    """What the engine says about the certificate, asked directly."""
+    w = websocket.create_connection(tab("https://example.com")["webSocketDebuggerUrl"], timeout=4, suppress_origin=True)
+    for i, (m, p) in enumerate([("Network.getCertificate", {"origin": "https://example.com"}), ("Network.enable", {}), ("Network.getCertificate", {"origin": "https://example.com"}), ("Security.enable", {})]):
+        w.send(json.dumps({"id": i, "method": m, "params": p}))
+    try:
+        while True:
+            print("   engine:", w.recv()[:1500])
+    except websocket.WebSocketTimeoutException:
+        w.close()
+
+
 def recon():
     command("main:recon")
     side = ui("sidebar")
@@ -245,7 +257,7 @@ def recon():
     check("recon reads the headers", until(lambda: "PHP/7.4.3" in text() and "No Content-Security-Policy" in text()), text())
     check("and the cookies", "HttpOnly" in text() and "page" in text(), text())
     go("https://example.com/")
-    check("and the certificate", until(lambda: "Certificate" in text() and "days left" in text() and "example.com" in text(), 30), text())
+    check("and the certificate", until(lambda: "Certificate" in text() and "days left" in text() and "example.com" in text(), 30), text()) or probe()
     go(SITE + "/")
     until(lambda: tab(SITE))
 
@@ -338,6 +350,7 @@ def security():
     setting(third_party_cookies=False)
     check("and not when they're turned off", not third(2))
     setting(third_party_cookies=True)
+    subprocess.run("net stop http /y", shell=True, capture_output=True)  # Windows keeps port 80 for itself
     plain = []
 
     class Plain(Site):
