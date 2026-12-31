@@ -138,8 +138,11 @@ def nodes():
 
 
 def find(label, exact=True, top=False):
-    """[top]: the last match. Old WebViews still list the page that's behind the tab list."""
-    for text, desc, b in reversed(nodes()) if top else nodes():
+    """[top]: the card in the tab list. Some Androids still list the page that's behind it."""
+    now = list(nodes())
+    if top:
+        now = [n for i, n in enumerate(now) if any(f"Close {label}" in x[:2] for x in now[i + 1:i + 3])]
+    for text, desc, b in now:
         if b[2] > b[0] and b[3] > b[1] and any(label == s or (not exact and label.lower() in s.lower()) for s in (text, desc)):
             return ((b[0] + b[2]) // 2, (b[1] + b[3]) // 2)
 

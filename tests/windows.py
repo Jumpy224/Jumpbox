@@ -138,7 +138,10 @@ def run(page, js):
         while True:
             m = json.loads(w.recv())
             if m.get("id") == n:
-                return m["result"]["result"].get("value")
+                r = m.get("result") or {}
+                if "result" not in r or "exceptionDetails" in r:
+                    raise RuntimeError(json.dumps(m)[:300])
+                return r["result"].get("value")
     finally:
         w.close()
 
@@ -249,14 +252,16 @@ def recon():
 
 def sessions():
     normal = until(lambda: run(tab(SITE, False), "document.cookie"))
+    before = len(seen)
     tab_id = chrome("document.querySelector('.tab.active').dataset.id")
     command(f"tab:isolate:{tab_id}")
     until(lambda: tab(SITE, True) and run(tab(SITE, True), "document.title") == "test", 30)
     own = run(tab(SITE, True), "document.cookie") if tab(SITE, True) else None
     check("an isolated tab opens", own is not None, str(until.__dict__))
     check("with its own cookies", own and own != normal, f"{own} {normal}")
-    sid = [r["cookie"] for r in seen][-1]
-    check("and starts signed out", "sid=" not in sid, sid)
+    # The toolbar fetches the site's icon with everyday cookies, so look at the page itself.
+    first = next((r["cookie"] for r in seen[before:] if r["path"] == "/"), "never opened")
+    check("and starts signed out", first == "", first)
 
 
 def proxy():
@@ -284,7 +289,7 @@ def proxy():
 
 def setting(**changes):
     """Change settings like the Settings page does. Some restart the browser process, so wait."""
-    old = ui("chrome")["id"] if "third_party_cookies" in changes or "proxy_all_tabs" in changes else None
+    old = ui("chrome")["id"] if "third_party_cookies" in changes else None
     go("jumpbox://settings")
     page = ui("settings")
     until(lambda: run(page, "!!document.getElementById('pscope')"))
@@ -296,12 +301,17 @@ def setting(**changes):
 
 def third(n):
     """Does another site's cookie come back when it's used inside our page?"""
+    # Set it as that site itself first, so only sending it is in question.
+    go(f"http://localhost:8099/third?own{n}")
+    until(lambda: any(r["path"] == f"/third?own{n}" for r in seen))
     go(f"{SITE}/holds{n}")
-    until(lambda: tab(f"{SITE}/holds{n}", False))
+    until(lambda: run(tab(f"{SITE}/holds{n}", False), "document.title") == "test")
     js = f"fetch('http://localhost:8099/third?{n}',{{mode:'no-cors',credentials:'include'}})"
     for _ in range(2):
-        run(tab(f"{SITE}/holds{n}", False), js + ".then(()=>1)")
-    return "third=1" in [r["cookie"] for r in seen if r["path"] == f"/third?{n}"][-1]
+        until(lambda: run(tab(f"{SITE}/holds{n}", False), js + ".then(()=>1)"))
+    got = [r["cookie"] for r in seen if r["path"].startswith("/third") and r["path"].endswith(str(n))]
+    print("   other site was sent:", got)
+    return "third=1" in got[-1]
 
 
 def everywhere():
@@ -380,7 +390,7 @@ def main():
     threading.Thread(target=http.server.ThreadingHTTPServer(("127.0.0.1", 8099), Site).serve_forever, daemon=True).start()
     app = subprocess.Popen([sys.argv[1]], env={**os.environ, "JUMPBOX_ENGINE_ARGS": "--remote-debugging-port=0"}, stdout=open("app.log", "w"), stderr=subprocess.STDOUT)
     try:
-        check("Jumpbox starts", ui("chrome") is not None)
+        check("Jumpbox starts", until(lambda: chrome("typeof send") == "function" and ui("newtab"), 40))
         if failed:
             explain()
             sys.exit(1)
