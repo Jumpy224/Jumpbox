@@ -16,6 +16,7 @@ const PALETTE_HTML: &str = include_str!("ui/palette.html");
 const NEWTAB_HTML: &str = include_str!("ui/newtab.html");
 const SETTINGS_HTML: &str = include_str!("ui/settings.html");
 const ABOUT_HTML: &str = include_str!("ui/about.html");
+const PASSWORDS_HTML: &str = include_str!("ui/passwords.html");
 const COMMON_CSS: &str = include_str!("ui/common.css");
 const COMMON_JS: &str = include_str!("ui/common.js");
 const PAGE_JS: &str = include_str!("ui/page.js");
@@ -31,7 +32,14 @@ pub fn url(page: &str) -> String {
 
 /// The complete set of internal pages. The privileged-IPC gate trusts a page only if
 /// its page name is one of these, so this list is a security boundary, not just routing.
-pub const PAGES: [&str; 7] = ["newtab", "chrome", "sidebar", "palette", "settings", "about", "insecure"];
+pub const PAGES: [&str; 8] = ["newtab", "chrome", "sidebar", "palette", "settings", "about", "insecure", "passwords"];
+
+/// Written into our own pages and sent back with everything they ask for. Different every time
+/// Jumpbox starts; a website can't read our pages, so it can't know it.
+pub fn token() -> &'static str {
+    static T: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    T.get_or_init(crate::vault::Vault::new_id)
+}
 
 /// Is this one of our own `jumpbox://` pages (and therefore allowed to send privileged
 /// IPC)? Driven entirely by `page_of`, which validates the page name against `PAGES` and
@@ -177,6 +185,7 @@ pub fn serve(req: Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
         ("newtab", _) => (NEWTAB_HTML, "text/html"),
         ("settings", _) => (SETTINGS_HTML, "text/html"),
         ("about", _) => (ABOUT_HTML, "text/html"),
+        ("passwords", _) => (PASSWORDS_HTML, "text/html"),
         _ => {
             return Response::builder()
                 .status(404)
@@ -185,17 +194,28 @@ pub fn serve(req: Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
                 .unwrap();
         }
     };
-    let body = if mime == "text/html" && LIGHT.load(std::sync::atomic::Ordering::Relaxed) {
-        Cow::Owned(body.replacen("data-theme=\"dark\"", "data-theme=\"light\"", 1).into_bytes())
-    } else {
-        Cow::Borrowed(body.as_bytes())
-    };
-    Response::builder()
+    let mut out = Response::builder()
         .status(200)
         .header("Content-Type", format!("{mime}; charset=utf-8"))
         .header("Cache-Control", "no-store")
-        .body(body)
-        .unwrap()
+        .header("X-Content-Type-Options", "nosniff");
+    if mime != "text/html" {
+        return out.body(Cow::Borrowed(body.as_bytes())).unwrap();
+    }
+    let mut body = body.replacen("<head>", &format!("<head>\n<meta name=\"jumpbox\" content=\"{}\">", token()), 1);
+    if LIGHT.load(std::sync::atomic::Ordering::Relaxed) {
+        body = body.replacen("data-theme=\"dark\"", "data-theme=\"light\"", 1);
+    }
+    let mut policy = "frame-ancestors 'none'".to_string();
+    if page == "passwords" {
+        // Only what's written in the page itself, and nothing in or out: even a mistake in how it
+        // shows a user name couldn't run a script or send anything anywhere.
+        let nonce = crate::vault::Vault::new_id();
+        body = body.replace("<script", &format!("<script nonce=\"{nonce}\"")).replace("<style", &format!("<style nonce=\"{nonce}\""));
+        policy += &format!("; default-src 'none'; script-src 'nonce-{nonce}'; style-src 'self' 'nonce-{nonce}'; base-uri 'none'; form-action 'none'");
+    }
+    out = out.header("Content-Security-Policy", policy);
+    out.body(Cow::Owned(body.into_bytes())).unwrap()
 }
 
 /// The user's uploaded wallpaper, read from the profile folder on each request.

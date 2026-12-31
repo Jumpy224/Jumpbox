@@ -73,8 +73,8 @@ GitHub builds it on every change and uses it in emulators (`android/test/drive.p
 - Isolated sessions: tabs with their own cookies and storage. Links stay in the session, logins
   survive a restart, and the data is deleted when the session's last tab closes.
 - Request log (sidebar): what the page asks for while the panel is open, with headers, what was sent
-  and "Copy as curl". Cookies and sign-in headers are left out of the command unless you choose to
-  include them. Kept in memory only. On Linux, pages report what they sent themselves, because
+  and "Copy as curl". Cookies, sign-in headers and passwords are hidden, and left out of the command
+  unless you choose to include them. Kept in memory only. On Linux, pages report what they sent themselves, because
   WebKit doesn't say, so uploads and other files aren't shown.
 - Recon panel (sidebar): security headers, cookie flags, certificate, forms, scripts, other
   hosts, libraries and HTML comments of the current page, with a report to copy as Markdown.
@@ -89,6 +89,23 @@ GitHub builds it on every change and uses it in emulators (`android/test/drive.p
 - Websites have to ask before using your camera, microphone, location, notifications, clipboard or
   (Linux) screen. Answers are remembered per site, and can be undone in Settings → Security.
   In private and isolated tabs they're forgotten with the tab or session.
+
+**Passwords**
+- When you sign in somewhere, Jumpbox offers to save the login. When a page has a sign-in form, a key
+  shows in the toolbar: click it to fill the form in. Nothing is ever filled by itself.
+- A login only goes to the exact site it was saved for: not another subdomain or port, not a
+  lookalike, not a frame, and not a page or form without encryption.
+- Never saved from private, isolated or proxied tabs. Proxied tabs aren't filled either.
+- Menu → Passwords: search, show, copy (kept out of clipboard history, gone after 45 seconds), edit,
+  add, make a new password, back up and restore.
+- Kept in one file encrypted with XChaCha20-Poly1305, user names and sites included. The key is held
+  by your system (KWallet or GNOME Keyring; Windows' own data protection), so there's nothing to
+  type. That protects a lost disk and other accounts, but not against a program running as you.
+- For that, set a **master password** (Argon2id): asked for when it's needed, and locked again after
+  15 minutes without use. There's no way to reset it, so make a backup.
+- If you clear or replace your system's wallet, or reinstall, the key is gone. A backup, which has
+  its own password, opens anywhere.
+- On your own computer only: nothing is synced or sent anywhere.
 
 **Session**
 - Restores your tabs, pinned state, per-tab zoom and window size/position on startup
@@ -233,7 +250,8 @@ Run the tests with `cargo test`.
 
 `settings.json`, `session.json`, `bookmarks.json`, `history.json`, `downloads.json`,
 `notes.md`, `stats.json`, `wallpaper.*` (if you uploaded one), `adblock/` (list cache + compiled engine) and `webdata/` (cookies, cache).
-All plain JSON, written atomically.
+All plain JSON, written atomically. Saved passwords are in `passwords.json`, encrypted, with the
+version before the last change in `passwords.bak`.
 
 ## Project layout
 
@@ -247,6 +265,10 @@ src/
   palette.rs   command palette and naming prompt
   find.rs      find in page (Linux)
   isolate.rs   security levels, isolated sessions, proxy switch (+ tests)
+  passwords.rs saving and filling passwords: offers, the toolbar key, the Passwords page
+  vault.rs     the encrypted password file (+ tests in vault_tests.rs)
+  keystore.rs  keeps the key with KWallet / GNOME Keyring / Windows (+ tests)
+  secrets.rs   hides passwords in the request log, history and session (+ tests)
   requests.rs  request log and "Copy as curl" (+ tests)
   permissions.rs  asking before a site uses the camera, location and so on (+ tests)
   der.rs       reads the certificate for recon on Windows (+ tests)
@@ -257,13 +279,15 @@ src/
   storage.rs   settings / session / bookmarks / history / downloads persistence
   pages.rs     jumpbox:// internal pages and URL helpers
   ui/          chrome.html (tabs + toolbar), sidebar.html, newtab.html, settings.html,
-               about.html, common.css/js, page.js (injected into every page),
+               about.html, passwords.html, common.css/js, page.js (injected into every page),
+               login.js (notices sign-in forms), fill.js (fills one in, once, when you click),
                watch.js (Linux, only while the request log is open)
 ```
 
 The toolbar, sidebar and internal pages are small HTML files compiled into the binary and
 served from the `jumpbox://` scheme. They talk to Rust through `window.ipc.postMessage`;
-only `jumpbox://` pages may send privileged commands (settings, clearing data).
+only `jumpbox://` pages may send privileged commands (settings, clearing data), and only the
+Passwords page may ask for passwords.
 
 ## Known limitations
 

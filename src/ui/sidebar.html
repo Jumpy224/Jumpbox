@@ -390,8 +390,8 @@
   function detail(r) {
     const x = rqDetail && rqDetail.id === r.id ? rqDetail : null;
     const heads = h => h.map(([n, v]) => `<div class="kv"><b>${esc(n)}:</b> ${esc(v)}</div>`).join('');
-    return `<div class="btns"><button class="btn" data-copy="0" title="Leaves out cookies and sign-in headers. What was sent, such as a password typed into a form, is included.">${icon('copy')} Copy as curl</button>
-        <button class="btn" data-copy="1" title="Includes your cookies and sign-in headers. Anyone you send it to could use your account.">Copy with cookies</button></div>`
+    return `<div class="btns"><button class="btn" data-copy="0" title="Leaves out cookies, sign-in headers and passwords">${icon('copy')} Copy as curl</button>
+        <button class="btn" data-copy="1" title="Includes your cookies, sign-in headers and any password that was sent. Anyone you give it to could use your account.">Copy with cookies</button></div>`
       + (r.error ? `<div class="kv">${esc(r.error)}</div>` : '')
       + (x ? (x.unseen_body ? '<div class="kv">What was sent with this request isn\'t visible here, so the copied command leaves it out.</div>' : '')
         + (x.body ? `<div class="group">Sent</div><pre>${esc(x.body)}</pre>` : '')

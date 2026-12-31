@@ -195,6 +195,7 @@ impl App {
         add("main:history".into(), "History", "Ctrl+H");
         add("main:downloads".into(), "Downloads", "Ctrl+J");
         add("main:notes".into(), "Notes", "");
+        add("main:passwords".into(), "Passwords", "");
         add("main:tabs".into(), "Tab list", "");
         add("main:shield".into(), "Ad blocker panel", "");
         add("main:compact".into(), &format!("{} toolbar buttons", showhide(!s.compact_toolbar)), "");

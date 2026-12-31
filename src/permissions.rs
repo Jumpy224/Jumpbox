@@ -175,9 +175,9 @@ impl App {
             keep.append(&mut q.waiting);
             q.waiting = keep;
         }
-        let show = self.current_ask().is_some();
-        if show != self.ask_shown {
-            self.ask_shown = show;
+        let show = (self.current_ask().is_some(), self.sync_pw_row());
+        if show != self.rows_shown {
+            self.rows_shown = show;
             self.layout();
         }
         self.chrome_dirty = true;

@@ -519,35 +519,106 @@ pub fn trust_proxy(webview: &WebView) {
     }
 }
 
+// ---------------------------------------------------------------- clipboard and passwords
+
+const CF_UNICODETEXT: u32 = 13;
+
+/// Another program can be holding the clipboard for a moment.
+fn open_clipboard() -> bool {
+    (0..5).any(|i| {
+        std::thread::sleep(std::time::Duration::from_millis(i * 10));
+        unsafe { windows::Win32::System::DataExchange::OpenClipboard(None).is_ok() }
+    })
+}
+
 pub fn copy_text(s: &str) {
+    copy(s, false);
+}
+
+/// `secret`: kept out of clipboard history, other devices and clipboard managers.
+pub fn copy(s: &str, secret: bool) {
     use windows::Win32::Foundation::{GlobalFree, HANDLE};
-    use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, OpenClipboard, SetClipboardData};
+    use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, RegisterClipboardFormatW, SetClipboardData};
     use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
-    const CF_UNICODETEXT: u32 = 13;
-    let wide: Vec<u16> = s.replace('\0', "").encode_utf16().chain([0]).collect();
-    unsafe {
-        // Another program can be holding the clipboard for a moment.
-        if !(0..5).any(|i| {
-            std::thread::sleep(std::time::Duration::from_millis(i * 10));
-            OpenClipboard(None).is_ok()
-        }) {
-            return;
+    unsafe fn put(format: u32, data: &[u16]) {
+        let Ok(mem) = GlobalAlloc(GMEM_MOVEABLE, data.len() * 2) else { return };
+        let to = GlobalLock(mem) as *mut u16;
+        let ok = !to.is_null() && {
+            std::ptr::copy_nonoverlapping(data.as_ptr(), to, data.len());
+            let _ = GlobalUnlock(mem);
+            SetClipboardData(format, Some(HANDLE(mem.0))).is_ok()
+        };
+        // Once it's on the clipboard, Windows owns the memory.
+        if !ok {
+            let _ = GlobalFree(Some(mem));
         }
+    }
+    let wide = zeroize::Zeroizing::new(s.replace('\0', "").encode_utf16().chain([0]).collect::<Vec<u16>>());
+    if !open_clipboard() {
+        return;
+    }
+    unsafe {
         let _ = EmptyClipboard();
-        if let Ok(mem) = GlobalAlloc(GMEM_MOVEABLE, wide.len() * 2) {
-            let to = GlobalLock(mem) as *mut u16;
-            let ok = !to.is_null() && {
-                std::ptr::copy_nonoverlapping(wide.as_ptr(), to, wide.len());
-                let _ = GlobalUnlock(mem);
-                SetClipboardData(CF_UNICODETEXT, Some(HANDLE(mem.0))).is_ok()
-            };
-            // Once it's on the clipboard, Windows owns the memory.
-            if !ok {
-                let _ = GlobalFree(Some(mem));
+        if secret {
+            // A number, zero, for "no".
+            for name in [w!("ExcludeClipboardContentFromMonitorProcessing"), w!("CanIncludeInClipboardHistory"), w!("CanUploadToCloudClipboard")] {
+                put(RegisterClipboardFormatW(name), &[0, 0]);
             }
+        }
+        put(CF_UNICODETEXT, &wide);
+        let _ = CloseClipboard();
+    }
+}
+
+pub fn clear_if_copied(s: &str) {
+    use windows::Win32::Foundation::HGLOBAL;
+    use windows::Win32::System::DataExchange::{CloseClipboard, EmptyClipboard, GetClipboardData};
+    use windows::Win32::System::Memory::{GlobalLock, GlobalSize, GlobalUnlock};
+    if !open_clipboard() {
+        return;
+    }
+    unsafe {
+        let same = GetClipboardData(CF_UNICODETEXT).is_ok_and(|h| {
+            let mem = HGLOBAL(h.0);
+            let from = GlobalLock(mem) as *const u16;
+            if from.is_null() {
+                return false;
+            }
+            let all = std::slice::from_raw_parts(from, GlobalSize(mem) / 2);
+            let same = all.iter().copied().take_while(|c| *c != 0).eq(s.encode_utf16());
+            let _ = GlobalUnlock(mem);
+            same
+        });
+        if same {
+            let _ = EmptyClipboard();
         }
         let _ = CloseClipboard();
     }
+}
+
+/// One DevTools call; `done` gets the answer, or null if it failed.
+fn devtools(core: &ICoreWebView2, method: &str, params: serde_json::Value, done: impl FnOnce(serde_json::Value) + 'static) {
+    let h = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |r, json| {
+        done(r.ok().and_then(|_| serde_json::from_str(&json).ok()).unwrap_or_default());
+        Ok(())
+    }));
+    let _ = unsafe { core.CallDevToolsProtocolMethod(&HSTRING::from(method), &HSTRING::from(params.to_string()), &h) };
+}
+
+/// Fill in a login, from a script world of our own so the page can't interfere.
+pub fn fill(webview: &WebView, args: [&str; 3], done: impl FnOnce(String) + 'static) {
+    use serde_json::json;
+    let core = webview.webview();
+    let args: Vec<_> = args.iter().map(|a| json!({ "value": a })).collect();
+    let (c1, c2) = (core.clone(), core.clone());
+    devtools(&core, "Page.getFrameTree", json!({}), move |v| {
+        let frame = v["frameTree"]["frame"]["id"].clone();
+        devtools(&c1, "Page.createIsolatedWorld", json!({ "frameId": frame, "worldName": "jumpbox" }), move |v| {
+            // If the page is gone by now, so is this world, and nothing happens.
+            let call = json!({ "functionDeclaration": crate::passwords::FILL_JS, "executionContextId": v["executionContextId"], "arguments": args, "returnByValue": true });
+            devtools(&c2, "Runtime.callFunctionOn", call, move |v| done(v["result"]["value"].as_str().unwrap_or_default().to_string()));
+        });
+    });
 }
 
 // ---------------------------------------------------------------- HTTPS-only

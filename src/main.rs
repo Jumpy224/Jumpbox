@@ -22,17 +22,21 @@ mod find;
 mod groups;
 mod instance;
 mod isolate;
+mod keystore;
 mod pages;
 mod palette;
+mod passwords;
 mod permissions;
 mod recon;
 mod recon_panel;
 mod release;
 mod requests;
+mod secrets;
 mod shared;
 mod shield;
 mod storage;
 mod update;
+mod vault;
 #[cfg(target_os = "linux")]
 mod lin;
 #[cfg(target_os = "linux")]
@@ -75,6 +79,14 @@ pub enum UserEvent {
     /// A website's request to use the camera and so on arrived or went away.
     Permission,
     Recon { tab: u64, data: Box<recon::Data> },
+    /// Something about a sign-in form, from ui/login.js.
+    #[cfg(target_os = "linux")]
+    Login { tab: u64, body: String },
+    Keystore(passwords::FromSystem),
+    KeystoreSlow(u64),
+    Filled { tab: u64, result: String },
+    AutoLock,
+    ClearCopied,
     Update(update::Event),
     #[cfg(target_os = "linux")]
     FindResult { tab: u64, count: u32 },
@@ -157,7 +169,9 @@ struct App {
     /// Windows: when to try again to open the tab on screen, and how often it has failed.
     reopen: Option<(Instant, u32)>,
     asks: permissions::Asks,
-    ask_shown: bool,
+    /// What's showing under the toolbar: (a site's question, something about passwords).
+    rows_shown: (bool, bool),
+    pw: passwords::Passwords,
     /// Answers given in private and isolated tabs.
     temp_permissions: std::collections::HashMap<String, Vec<permissions::Rule>>,
     log: requests::Shared,
@@ -355,6 +369,22 @@ fn copy_text(text: &str) {
     win::copy_text(text);
 }
 
+/// A password: kept out of clipboard histories.
+fn copy_secret(text: &str) {
+    #[cfg(target_os = "linux")]
+    lin::copy_secret(text);
+    #[cfg(windows)]
+    win::copy(text, true);
+}
+
+/// Empty the clipboard, if this is still what's on it.
+fn clear_if_copied(text: &str) {
+    #[cfg(target_os = "linux")]
+    lin::clear_if_copied(text);
+    #[cfg(windows)]
+    win::clear_if_copied(text);
+}
+
 fn os_reveal(path: &str) {
     #[cfg(windows)]
     let _ = std::process::Command::new("explorer").arg(format!("/select,{path}")).spawn();
@@ -426,7 +456,7 @@ impl App {
         } else {
             let bar = if self.settings().show_bookmarks_bar { BOOKMARKS_H } else { 0.0 };
             let find = if self.find_open { find::FIND_H } else { 0.0 };
-            let ask = if self.ask_shown { permissions::ASK_H } else { 0.0 };
+            let ask = permissions::ASK_H * (self.rows_shown.0 as u8 + self.rows_shown.1 as u8) as f64;
             TOOLBAR_H + bar + find + ask
         }
     }
@@ -737,7 +767,7 @@ impl App {
         #[cfg(windows)]
         {
             use wry::WebViewBuilderExtWindows;
-            b = b.with_additional_browser_args(args.as_str());
+            b = b.with_additional_browser_args(args.as_str()).with_initialization_script(passwords::login_script());
         }
         // Downloads: wry's WebKitGTK handler passes a path where WebKit wants a file:// URI
         // and re-registers on the shared context for every tab, so Linux uses lin.rs instead.
@@ -774,6 +804,7 @@ impl App {
                     lin::filter_requests(&wv, id, self.shield.clone(), self.net.clone());
                     lin::download_unviewable(&wv);
                     lin::watch_permissions(&wv, id, self.asks.clone());
+                    lin::watch_logins(&wv, id, self.proxy.clone());
                     lin::watch_requests(&wv, id, self.log.clone());
                     if self.log.borrow().recording {
                         lin::watch_page(&wv, true);
@@ -991,7 +1022,7 @@ impl App {
         if !tab.private && !pages::is_newtab(&tab.url) {
             let closed = &mut self.store.session.closed;
             closed.push(SessionTab {
-                url: pages::display(&tab.url),
+                url: secrets::without_passwords(&pages::display(&tab.url)).into_owned(),
                 title: tab.title.clone(),
                 pinned: tab.pinned,
                 zoom: tab.zoom,
@@ -1033,7 +1064,8 @@ impl App {
         self.chrome_dirty = true;
     }
 
-    fn forget_tab(&self, id: u64) {
+    fn forget_tab(&mut self, id: u64) {
+        self.forget_tab_logins(id);
         self.shield.borrow_mut().forget_tab(id);
         self.asks.forget(id);
         self.log.borrow_mut().clear(id);
@@ -1125,8 +1157,8 @@ impl App {
         self.close_find(false);
         let Some(i) = self.tab_idx(id) else { return };
         let active_id = self.tabs[self.active].id;
-        for t in &self.tabs[i + 1..] {
-            self.forget_tab(t.id);
+        for id in self.tabs[i + 1..].iter().map(|t| t.id).collect::<Vec<_>>() {
+            self.forget_tab(id);
         }
         self.tabs.truncate(i + 1);
         match self.tab_idx(active_id) {
@@ -1335,6 +1367,8 @@ impl App {
             "groups": self.groups_json(),
             "findOpen": self.find_open,
             "ask": self.ask_json(),
+            "pwRow": self.pw_row(),
+            "pwButton": self.pw_button(),
             "session": t.map(|t| self.session_json(t)),
             "proxied": t.is_some_and(|t| self.proxied(t)),
             "update": self.update_json(),
@@ -1736,6 +1770,7 @@ impl App {
             &item("history", "History", "Ctrl+H"),
             &item("downloads", "Downloads", "Ctrl+J"),
             &item("notes", "Notes", ""),
+            &item("passwords", "Passwords", ""),
             &bm_bar,
             &compact,
             &PredefinedMenuItem::separator(),
@@ -1851,6 +1886,8 @@ impl App {
                     }
                 }
             }
+            ["pw", rest @ ..] => self.on_pw_menu(&rest.join(":")),
+            ["main", "passwords"] => self.open_internal("passwords"),
             ["group", action, gid] => self.group_action(action, gid.parse().unwrap_or(0)),
             ["main", action] => match *action {
                 "palette" => self.toggle_palette(),
@@ -2246,6 +2283,8 @@ impl App {
                 self.chrome_dirty = true;
             }
             "permission" => self.answer_permission(u64_of(&m, "id"), str_of(&m, "answer")),
+            "pw_row" => self.on_pw_row(&m),
+            "pw_fill" => self.fill_clicked(f64_of(&m, "x"), f64_of(&m, "y")),
             "navigate" => {
                 let input = str_of(&m, "input").to_string();
                 self.navigate_active(&input);
@@ -2545,8 +2584,24 @@ impl App {
             _ => {}
         }
 
-        // Everything below is privileged: only jumpbox:// pages may ask.
-        if !internal {
+        #[cfg(windows)]
+        if cmd.starts_with("login") {
+            if !internal {
+                self.on_login(tab, Some(uri), body);
+            }
+            return false;
+        }
+
+        // Everything below is privileged: only jumpbox:// pages may ask, and they prove it with
+        // something only they were given, in case the engine's idea of where a message came from
+        // is ever a moment out of date.
+        if !internal || str_of(&m, "token") != pages::token() {
+            return false;
+        }
+        if cmd.starts_with("pw_") {
+            if pages::page_of(uri).as_deref() == Some("passwords") {
+                self.on_passwords_page(tab, &m);
+            }
             return false;
         }
         match cmd {
@@ -2734,6 +2789,9 @@ impl App {
                 let _ = wv.focus();
             }
         }
+        if started {
+            self.page_changed(tab);
+        }
         if started && i == self.active {
             self.close_find(false);
         }
@@ -2820,7 +2878,7 @@ impl App {
                 active = tabs.len();
             }
             tabs.push(SessionTab {
-                url: pages::display(&t.url),
+                url: secrets::without_passwords(&pages::display(&t.url)).into_owned(),
                 title: t.title.clone(),
                 pinned: t.pinned,
                 zoom: t.zoom,
@@ -2958,6 +3016,13 @@ impl App {
             UserEvent::Permission => self.sync_permissions(),
             UserEvent::RequestsDue => self.log.borrow_mut().due = true,
             UserEvent::Recon { tab, data } => self.on_recon(tab, *data),
+            #[cfg(target_os = "linux")]
+            UserEvent::Login { tab, body } => self.on_login(tab, None, &body),
+            UserEvent::Keystore(k) => self.on_keystore(k),
+            UserEvent::KeystoreSlow(n) => self.on_keystore_slow(n),
+            UserEvent::Filled { tab, result } => self.on_filled(tab, &result),
+            UserEvent::AutoLock => self.auto_lock(),
+            UserEvent::ClearCopied => self.clear_copied(),
             UserEvent::Update(ev) => self.on_update(ev),
             UserEvent::PaletteIpc(b) => return self.on_palette_ipc(&b),
             #[cfg(target_os = "linux")]
@@ -3187,7 +3252,8 @@ fn main() {
         sweep_due: false,
         reopen: None,
         asks,
-        ask_shown: false,
+        rows_shown: (false, false),
+        pw: passwords::Passwords::new(),
         temp_permissions: Default::default(),
         log: Default::default(),
         http_allowed: Vec::new(),
@@ -3377,6 +3443,7 @@ fn main() {
         if quit {
             app.session_dirty = true;
             app.flush();
+            app.clear_copied();
             app.instance.take();
             if let (true, Some(p)) = (std::mem::take(&mut app.restart), &app.program) {
                 update::relaunch(p);

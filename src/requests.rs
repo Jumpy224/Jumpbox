@@ -1,10 +1,11 @@
 //! Request log: what a page asks for while the panel is open, and "Copy as curl".
 //!
 //! Kept in memory only, capped, and only recorded while the panel is showing. Cookies and
-//! sign-in headers are in here (that's what makes a copied command work), so the panel hides
-//! their values and the command leaves them out unless asked.
+//! sign-in headers are in here (that's what makes a copied command work), and so is whatever was
+//! typed into a form, so the panel hides those values and passwords, and the command leaves them
+//! out unless asked.
 
-use crate::App;
+use crate::{secrets, App};
 use serde_json::{json, Value};
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -150,7 +151,7 @@ impl Log {
 
     fn view(&self, tab: u64) -> Vec<Value> {
         self.entries.iter().filter(|e| e.tab == tab).map(|e| {
-            json!({"id": e.id, "method": e.method, "url": e.url, "status": e.status, "type": kind(e), "ms": e.ms, "error": e.error})
+            json!({"id": e.id, "method": e.method, "url": secrets::hide_in_url(&e.url, &[]), "status": e.status, "type": kind(e), "ms": e.ms, "error": e.error})
         }).collect()
     }
 }
@@ -215,6 +216,18 @@ fn quote(s: &str) -> String {
     } else {
         format!("'{}'", s.replace('\'', r"'\''"))
     }
+}
+
+/// The same request without the values of passwords.
+fn without_secrets(mut e: Entry, known: &[&str]) -> Entry {
+    e.url = secrets::hide_in_url(&e.url, known);
+    e.body = e.body.map(|b| secrets::hide_in_body(&b, known));
+    for (n, v) in &mut e.request {
+        if n.eq_ignore_ascii_case("referer") {
+            *v = secrets::hide_in_url(v, known);
+        }
+    }
+    e
 }
 
 /// The request as a curl command. `secrets`: include cookies and sign-in headers.
@@ -293,6 +306,7 @@ impl App {
     pub fn request_detail(&self, id: u64) -> Value {
         let log = self.log.borrow();
         let Some(e) = log.get(id) else { return Value::Null };
+        let e = &without_secrets(e.clone(), &self.saved_passwords());
         let show = |h: &[(String, String)]| -> Vec<Value> {
             h.iter().map(|(n, v)| json!([n, if is_secret(n) { "(hidden)" } else { v }])).collect()
         };
@@ -301,7 +315,10 @@ impl App {
     }
 
     pub fn copy_curl(&self, id: u64, secrets: bool) {
-        let Some(e) = self.log.borrow().get(id).cloned() else { return };
+        let Some(mut e) = self.log.borrow().get(id).cloned() else { return };
+        if !secrets {
+            e = without_secrets(e, &self.saved_passwords());
+        }
         #[cfg(target_os = "linux")]
         self.with_active_webview(|wv| crate::lin::complete_request(wv, e, secrets, move |e| crate::copy_text(&curl(&e, secrets))));
         #[cfg(windows)]
@@ -336,6 +353,11 @@ mod tests {
         e.request = vec![("Cookie".into(), "sid=SECRET".into()), ("authorization".into(), "Bearer SECRET".into())];
         assert!(!curl(&e, false).contains("SECRET"));
         assert_eq!(curl(&e, true).matches("SECRET").count(), 2);
+        e.url += "?otp=SECRET&a=1";
+        e.body = Some("user=jo&password=SECRET&note=hunter22".into());
+        e.request = vec![("Referer".into(), "https://a.example/?pwd=SECRET".into())];
+        let c = curl(&without_secrets(e, &["hunter22"]), false);
+        assert!(!c.contains("SECRET") && !c.contains("hunter22") && c.contains("user=jo&password=(hidden)&note=(hidden)"), "{c}");
     }
 
     #[cfg(unix)] // on Windows "bash" may be WSL's, which might not be set up

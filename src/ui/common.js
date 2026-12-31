@@ -15,6 +15,7 @@
     download: '<path d="M12 3.5v11.5"/><path d="M7 10.5l5 5 5-5"/><path d="M5 20.5h14"/>',
     sidebar: '<rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9.5 4v16"/>',
     dots: '<circle cx="12" cy="5" r="1.6" class="f"/><circle cx="12" cy="12" r="1.6" class="f"/><circle cx="12" cy="19" r="1.6" class="f"/>',
+    key: '<circle cx="8" cy="15.5" r="4.5"/><path d="M11.2 12.3L20 3.5M16.5 7l3 3M14 9.5l2 2"/>',
     lock: '<rect x="5" y="11" width="14" height="9.5" rx="2"/><path d="M8.5 11V7.5a3.5 3.5 0 0 1 7 0V11"/>',
     globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18"/><path d="M12 3c2.5 2.6 3.6 5.6 3.6 9s-1.1 6.4-3.6 9c-2.5-2.6-3.6-5.6-3.6-9S9.5 5.6 12 3z"/>',
     info: '<circle cx="12" cy="12" r="9"/><path d="M12 11v5.5"/><path d="M12 7.6v.1"/>',
@@ -33,6 +34,7 @@
     search: '<circle cx="11" cy="11" r="7"/><path d="M20.5 20.5l-4.3-4.3"/>',
     settings: '<path d="M4 20.5v-6.5M4 10V3.5M12 20.5V12M12 8V3.5M20 20.5V16M20 12V3.5M1.5 14h5M9.5 8h5M17.5 16h5"/>',
     private: '<path d="M3 3l18 18"/><path d="M10.6 5.6A9.6 9.6 0 0 1 12 5.5c5.5 0 9.5 6.5 9.5 6.5a17 17 0 0 1-3.1 3.8"/><path d="M6.5 6.6C3.9 8.4 2.5 12 2.5 12s4 6.5 9.5 6.5a9 9 0 0 0 4.4-1.2"/><path d="M9.9 10a3 3 0 0 0 4.1 4.1"/>',
+    eye: '<path d="M2.5 12S6.5 5.5 12 5.5 21.5 12 21.5 12 17.5 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/>',
     open: '<path d="M14 3.5h6.5V10"/><path d="M10 14L20.5 3.5"/><path d="M20.5 14v4.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2v-13a2 2 0 0 1 2-2H10"/>',
     check: '<path d="M5 12.5l4.5 4.5L19.5 7"/>',
     pin: '<path d="M12 16.5v5"/><path d="M8.5 3h7l-1 6.5 3.5 3.5v1.5H6V13l3.5-3.5z"/>',
@@ -46,8 +48,10 @@
   };
   window.esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   // wry exposes window.ipc.postMessage(string) in every page it creates.
+  // The token shows it was one of our pages that asked.
+  const token = document.querySelector('meta[name=jumpbox]')?.content;
   window.send = msg => {
-    try { window.ipc.postMessage(JSON.stringify(msg)); } catch (e) { console.warn('ipc failed', e); }
+    try { window.ipc.postMessage(JSON.stringify({ ...msg, token })); } catch (e) { console.warn('ipc failed', e); }
   };
   window.applyLook = d => {
     const r = document.documentElement;

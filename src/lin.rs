@@ -582,3 +582,69 @@ pub fn complete_request(wv: &WebView, mut e: crate::requests::Entry, secrets: bo
         done(e);
     });
 }
+
+// ---------------------------------------------------------------- passwords
+
+/// Our own scripts' world: same page, but none of its JavaScript can see or change ours.
+const WORLD: &str = "jumpbox";
+
+thread_local! {
+    static LOGIN: webkit2gtk::UserScript = webkit2gtk::UserScript::for_world(
+        &crate::passwords::login_script(),
+        webkit2gtk::UserContentInjectedFrames::TopFrame,
+        webkit2gtk::UserScriptInjectionTime::Start,
+        WORLD,
+        &[],
+        &["jumpbox://*"],
+    );
+}
+
+pub fn watch_logins(wv: &WebView, tab: u64, proxy: EventLoopProxy<UserEvent>) {
+    use webkit2gtk::UserContentManagerExt;
+    let Some(ucm) = wv.webview().user_content_manager() else { return };
+    ucm.connect_script_message_received(Some("jumpboxLogin"), move |_, m| {
+        if let Some(body) = m.js_value().map(|v| v.to_string()) {
+            let _ = proxy.send_event(UserEvent::Login { tab, body });
+        }
+    });
+    if ucm.register_script_message_handler_in_world("jumpboxLogin", WORLD) {
+        LOGIN.with(|s| ucm.add_script(s));
+    }
+}
+
+pub fn fill(wv: &WebView, args: [&str; 3], done: impl FnOnce(String) + 'static) {
+    let [a, b, c] = args.map(|s| serde_json::Value::from(s).to_string());
+    let script = zeroize::Zeroizing::new(format!("{}({a},{b},{c})", crate::passwords::FILL_JS.trim_end()));
+    wv.webview().evaluate_javascript(&script, Some(WORLD), None, None::<&webkit2gtk::gio::Cancellable>, move |r| {
+        done(r.map(|v| v.to_string()).unwrap_or_default());
+    });
+}
+
+fn clipboard() -> gtk::Clipboard {
+    gtk::Clipboard::get(&gtk::gdk::SELECTION_CLIPBOARD)
+}
+
+/// With the mark that asks clipboard managers (Klipper and others) not to keep it.
+pub fn copy_secret(text: &str) {
+    use gtk::{TargetEntry, TargetFlags};
+    let text = zeroize::Zeroizing::new(text.to_string());
+    let kind = |t: &str, id| TargetEntry::new(t, TargetFlags::empty(), id);
+    let kinds = [kind("UTF8_STRING", 0), kind("text/plain;charset=utf-8", 0), kind("STRING", 0), kind("text/plain", 0), kind("TEXT", 0), kind("x-kde-passwordManagerHint", 1)];
+    clipboard().set_with_data(&kinds, move |_, to, id| {
+        if id == 1 {
+            to.set(&to.target(), 8, b"secret");
+        } else {
+            to.set_text(&text);
+        }
+    });
+}
+
+pub fn clear_if_copied(text: &str) {
+    let text = zeroize::Zeroizing::new(text.to_string());
+    clipboard().request_text(move |c, now| {
+        if now == Some(text.as_str()) {
+            c.set_text("");
+            c.clear();
+        }
+    });
+}

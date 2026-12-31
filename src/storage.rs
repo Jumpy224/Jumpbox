@@ -86,6 +86,8 @@ pub struct Settings {
     /// Let embedded sites use their own cookies (Teams/SharePoint, embedded sign-ins, comment widgets).
     /// WebView2 allows them unless told otherwise; WebKitGTK blocks them by default.
     pub third_party_cookies: bool,
+    /// Offer to save logins.
+    pub save_passwords: bool,
     pub open_links_in_background: bool,
     // ---- security (see isolate.rs; the security level is a preset over the first three)
     pub https_only: bool,
@@ -152,6 +154,7 @@ impl Default for Settings {
             default_zoom: 1.0,
             user_agent: String::new(),
             third_party_cookies: true,
+            save_passwords: true,
             open_links_in_background: false,
             https_only: false,
             testing_tools: true,
@@ -329,6 +332,7 @@ pub struct History {
 
 impl History {
     pub fn visit(&mut self, url: &str, title: &str) {
+        let url = &*crate::secrets::without_passwords(url);
         let now = now_secs();
         if let Some(pos) = self.entries.iter().position(|e| e.url == url) {
             let mut e = self.entries.remove(pos);
@@ -353,6 +357,7 @@ impl History {
     }
 
     pub fn set_title(&mut self, url: &str, title: &str) {
+        let url = &*crate::secrets::without_passwords(url);
         if let Some(e) = self.entries.iter_mut().rev().find(|e| e.url == url) {
             e.title = title.to_string();
         }
