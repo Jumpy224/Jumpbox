@@ -508,6 +508,7 @@ class Passwords(private val app: MainActivity) {
         val b = d.getButton(AlertDialog.BUTTON_POSITIVE)
         b.setOnClickListener {
             b.isEnabled = false
+            wrong.visibility = View.GONE
             go(fields.map { it.text.toString() }) { said ->
                 b.isEnabled = true
                 if (said == null) d.dismiss() else {

@@ -535,7 +535,7 @@ def asking():
 
 def passwords():
     """Saving and filling logins. Only over https or from the phone itself, hence localhost."""
-    here, first, second, lock = "localhost:8099", "First-pw-1", "Second-pw-2", "correct horse 9"
+    here, first, second, lock = "localhost:8099", "First-pw-1", "Second-pw-2", "Correct-horse-9"
     boxes = lambda: last("/login").get("v")
     file = lambda: sh(f"su 0 cat /data/data/{PKG}/files/passwords.json")
     secure = lambda: "SECURE" in "".join(re.findall(rf"{PKG}[\s\S]*?fl=([^\n]*)", sh("dumpsys window windows"))[:1])
@@ -560,6 +560,18 @@ def passwords():
     def screen():
         tap("Menu")
         tap("Passwords", wait=1.5)
+
+    def press(label, wait=2):
+        """Some Androids write their dialogs' buttons in capitals."""
+        until(lambda: visible(label, True) or visible(label.upper(), True), 12)
+        return tap(label if visible(label, True) else label.upper(), wait=wait)
+
+    def write(box, text):
+        tap(box, exact=False, wait=.5) if box else None
+        sh("input keyevent MOVE_END")
+        sh("input keyevent " + " ".join(["DEL"] * 24))
+        sh(f"input text '{text}'")
+        time.sleep(.8)
 
     if not visible("Address bar", True):
         back()
@@ -627,49 +639,60 @@ def passwords():
     sh("input text 1234")
     sh("input keyevent ENTER")
     check("and then shows the new one", sees(second, True))
-    tap("Close" if visible("Close", True) else "CLOSE")
+    press("Close")
     tap("http://localhost:8099", wait=1.5)
     tap("Edit", wait=1.5)
     check("it can be edited", sees("Edit login"))
-    tap("Cancel" if visible("Cancel", True) else "CANCEL")
+    press("Cancel")
 
     # Back up, delete, restore.
     scroll_to("Back up…")
     hidden_shot("passwords-end")
     tap("Back up…", wait=1.5)
-    sh(f"input text '{lock.replace(' ', '%s')}'")
-    tap("Once more")
-    sh("input text nope")
-    tap("Next" if visible("Next", True) else "NEXT", wait=1.5)
+    first_box, again = [i for i, n in enumerate(nodes()) if n[1] in ("Password for the backup", "Once more")][:2] or (0, 0)
+
+    def write_at(i, text):
+        b = nodes()[i][2]
+        sh(f"input tap {(b[0] + b[2]) // 2} {(b[1] + b[3]) // 2}")
+        time.sleep(.5)
+        write(None, text)
+
+    write_at(first_box, lock)
+    write_at(again, "nope")
+    press("Next")
     check("a backup password typed wrong is caught", sees("are different"))
-    sh("input keyevent MOVE_END")
-    sh("input keyevent " + " ".join(["DEL"] * 6))
-    sh(f"input text '{lock.replace(' ', '%s')}'")
-    tap("Next" if visible("Next", True) else "NEXT", wait=4)
+    for _ in range(3):  # slow emulators mistype, and nobody can see it in these
+        write_at(first_box, lock)
+        write_at(again, lock)
+        press("Next", wait=4)
+        if not visible("are different"):
+            break
     shot("backup")
-    tap("Save" if visible("Save", True) else "SAVE", wait=3)
+    press("Save", wait=3)
     check("a backup is saved where you choose", sees("Backup saved"))
-    tap("OK")
+    press("OK")
     kept = sh("cat /sdcard/Download/jumpbox-passwords.backup")
     check("and is encrypted", '"lock": "password"' in kept and second not in kept and "localhost" not in kept, kept[:200])
     scroll_up()
     tap("http://localhost:8099", wait=1.5)
     tap("Delete", wait=1)
-    tap("Delete" if visible("Delete", True) else "DELETE", wait=2)
+    press("Delete")
     check("a login can be deleted", sees("Nothing saved yet"))
     scroll_to("Restore a backup…")
     tap("Restore a backup…", wait=4)
     shot("restore")
     tap("jumpbox-passwords.backup", wait=3)
-    sh("input text wrongwrong")
-    tap("Restore" if visible("Restore", True) else "RESTORE", wait=3)
+    sees("Password of the backup", True)
+    write(None, "wrongwrong")
+    press("Restore", wait=3)
     check("the wrong backup password is refused", sees("isn't right"))
-    sh("input keyevent MOVE_END")
-    sh("input keyevent " + " ".join(["DEL"] * 12))
-    sh(f"input text '{lock.replace(' ', '%s')}'")
-    tap("Restore" if visible("Restore", True) else "RESTORE", wait=3)
+    for _ in range(3):
+        write(None, lock)
+        press("Restore", wait=4)
+        if not visible("isn't right"):
+            break
     check("the right one brings it back", sees("Restored 1 login"))
-    tap("OK")
+    press("OK")
     sh("locksettings clear --old 1234")
     back()
 
