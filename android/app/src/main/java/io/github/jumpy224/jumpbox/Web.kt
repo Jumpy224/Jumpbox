@@ -121,7 +121,8 @@ class Web(private val app: MainActivity) {
         web.webChromeClient = Chrome(tab)
         web.setDownloadListener { url, agent, disposition, mime, size -> app.downloads.ask(tab, url, agent, disposition, mime, size) }
         web.setOnLongClickListener { app.longPress(tab, web) }
-        hideAds(tab, web)
+        setAutofill(web)
+        addScripts(tab, web)
         tab.web = web
         return web
     }
@@ -140,6 +141,11 @@ class Web(private val app: MainActivity) {
                 .setPlatform(if (desktop) "Linux" else "Android")
                 .build())
         }
+    }
+
+    /** Whether other password apps get to see the page's forms. */
+    fun setAutofill(web: WebView) {
+        web.importantForAutofill = if (app.store.otherManagers) View.IMPORTANT_FOR_AUTOFILL_AUTO else View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS
     }
 
     fun switchDesktop(tab: Tab) {
@@ -180,15 +186,19 @@ class Web(private val app: MainActivity) {
 
     private fun empty() = WebResourceResponse("text/plain", "utf-8", 403, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0)))
 
-    /** Element hiding, using the desktop's page script. */
-    private fun hideAds(tab: Tab, web: WebView) {
-        if (!WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) ||
-            !WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
-        ) return
+    /** Jumpbox's own scripts need this, and with it saving and filling passwords. */
+    val canFill get() = WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT) &&
+        WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)
+
+    /** Element hiding and noticing sign-in forms, using the desktop's page scripts. */
+    private fun addScripts(tab: Tab, web: WebView) {
+        if (!canFill) return
         WebViewCompat.addWebMessageListener(web, "ipc", setOf("*")) { view, message, origin, mainFrame, _ ->
             if (!mainFrame || origin.host.isNullOrEmpty()) return@addWebMessageListener
             val m = runCatching { JSONObject(message.data.orEmpty()) }.getOrNull() ?: return@addWebMessageListener
-            // Pages can send anything here. All it can get them is their own ads hidden.
+            // Pages can send anything here. All it can get them is their own ads hidden, or an
+            // offer to save a login for their own site: [origin] comes from the engine.
+            if (m.optString("cmd").startsWith("login")) return@addWebMessageListener app.passwords.heard(tab, origin.toString(), m)
             val css = if (app.proxy.on) "" else when (m.optString("cmd")) {
                 "cosmetic_init" -> Core.pageCss(tab.id, "$origin/")
                 "cosmetic_ids" -> Core.genericCss(tab.id, "$origin/", message.data.orEmpty())
@@ -197,6 +207,7 @@ class Web(private val app: MainActivity) {
             if (css.isNotEmpty()) view.evaluateJavascript("window.__jumpboxCss&&__jumpboxCss(${JSONObject.quote(css)})", null)
         }
         WebViewCompat.addDocumentStartJavaScript(web, Core.pageScript(), setOf("*"))
+        WebViewCompat.addDocumentStartJavaScript(web, Core.loginScript(), setOf("*"))
     }
 
     // ---------------------------------------------------------------- pages
@@ -223,6 +234,7 @@ class Web(private val app: MainActivity) {
 
         override fun onPageStarted(view: WebView, url: String, icon: Bitmap?) {
             app.permissions.cancel(tab)
+            tab.loginForm = false
             tab.error = null
             tab.page = url
             if (Uri.parse(url).host != tab.host) tab.icon = null

@@ -29,6 +29,11 @@ The testing tools differ from the desktop's in two ways, because of what Android
 is for every tab or none. And recon can't see a page's response headers, so it offers to request
 the page once more to check them.
 
+Passwords work as on the desktop, with the same encrypted file and backups that open on both. The key
+is kept by Android's keystore instead of a wallet, and your screen lock takes the place of a master
+password. Bitwarden and other password apps keep working alongside, unless you turn them off in
+Menu → Passwords.
+
 Install it from `jumpbox-android.apk` on the releases page.
 
 Building it needs the Android SDK and NDK:

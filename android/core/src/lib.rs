@@ -7,10 +7,23 @@
 pub mod recon;
 #[path = "../../../src/release.rs"]
 pub mod release;
+#[path = "../../../src/secrets.rs"]
+pub mod secrets;
 #[path = "../../../src/shared.rs"]
 pub mod shared;
 #[path = "../../../src/shield.rs"]
 pub mod shield;
+#[path = "../../../src/vault.rs"]
+pub mod vault;
+
+mod passwords;
+
+/// The app's own screens aren't pages here, so no address is one of ours.
+mod pages {
+    pub fn is_internal(_: &str) -> bool {
+        false
+    }
+}
 
 /// The names shield.rs expects from the desktop's storage module.
 mod storage {
@@ -252,6 +265,30 @@ export!(Java_io_github_jumpy224_jumpbox_Core_downloadUpdate(env, path: JString<'
 export!(Java_io_github_jumpy224_jumpbox_Core_testUpdates(env) -> jboolean {
     let _ = &mut env;
     release::TEST_SERVER.is_some() as jboolean
+});
+
+// Saved passwords: one question and one answer, both JSON. See passwords.rs.
+export!(Java_io_github_jumpy224_jumpbox_Core_passwords(env, ask: JString<'l>) -> jstring {
+    let ask = zeroize::Zeroizing::new(text(&mut env, &ask));
+    let say = catch_unwind(|| passwords::answer(&ask)).unwrap_or_else(|_| r#"{"error":"Something went wrong."}"#.into());
+    give(&env, &zeroize::Zeroizing::new(say))
+});
+
+// An address as it's kept in history and the saved tabs.
+export!(Java_io_github_jumpy224_jumpbox_Core_withoutPasswords(env, url: JString<'l>) -> jstring {
+    let url = text(&mut env, &url);
+    give(&env, &secrets::without_passwords(&url))
+});
+
+// Goes in every page, and in the page being filled. The same as on the desktop.
+export!(Java_io_github_jumpy224_jumpbox_Core_loginScript(env) -> jstring {
+    let _ = &mut env;
+    give(&env, &include_str!("../../../src/ui/login.js").replace("__POST__", "m => window.ipc.postMessage(m)"))
+});
+
+export!(Java_io_github_jumpy224_jumpbox_Core_fillScript(env) -> jstring {
+    let _ = &mut env;
+    give(&env, include_str!("../../../src/ui/fill.js").trim_end())
 });
 
 #[cfg(test)]

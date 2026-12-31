@@ -486,3 +486,24 @@ fn write_a_sample() {
     let (v, _) = system(&d);
     fs::write(to, v.backup(MASTER).ok().unwrap()).unwrap();
 }
+
+#[test]
+fn what_to_offer() {
+    let d = Dir::new();
+    let mut v = Vault::load(d.file());
+    v.protect_with_system(Vault::new_id(), new_key(), String::new()).unwrap();
+    let offer = |v: &Vault, user: &str, pass: &str| {
+        let mut u = user.to_string();
+        (v.offer(SITE, &mut u, pass), u)
+    };
+    assert_eq!(offer(&v, "jo", "one"), (Some(false), "jo".into()));
+    v.save(None, SITE, "jo", "one", 1).unwrap();
+    assert_eq!(offer(&v, "jo", "one").0, None);
+    assert_eq!(offer(&v, "jo", "two").0, Some(true));
+    assert_eq!(offer(&v, "", "two"), (Some(true), "jo".into()));
+    assert_eq!(offer(&v, "ann", "one").0, Some(false));
+    v.save(None, SITE, "ann", "one", 1).unwrap();
+    assert_eq!(offer(&v, "", "two"), (Some(false), "".into()));
+    v.set_never(SITE, true).unwrap();
+    assert_eq!(offer(&v, "ann", "two").0, None);
+}

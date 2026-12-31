@@ -137,6 +137,7 @@ class Screens(private val app: MainActivity) {
             add(R.drawable.i_bookmark, "Bookmarks") { bookmarks() }
             add(R.drawable.i_history, "History") { history() }
             add(R.drawable.i_download, "Downloads") { downloads() }
+            add(R.drawable.i_key, "Passwords") { app.passwords.open() }
             if (page && tab.error == null) {
                 add(R.drawable.i_search, "Find in page") { app.openFind() }
                 body.addView(ui.item(ui.drawable(R.drawable.i_desktop), "Desktop site", end = ui.text(if (tab.desktop) "On" else "Off", 14, p.muted).apply { setPadding(0, 0, ui.dp(8), 0) }, click = act { app.web.switchDesktop(tab) }))
@@ -375,7 +376,7 @@ class Screens(private val app: MainActivity) {
 
     // ---------------------------------------------------------------- lists
 
-    private fun screen(title: String, body: View, vararg tools: View): View = ui.column().apply {
+    fun screen(title: String, body: View, vararg tools: View): View = ui.column().apply {
         addView(ui.row().apply {
             setPadding(ui.dp(6), ui.dp(4), ui.dp(6), ui.dp(4))
             addView(ui.iconButton(R.drawable.i_back, "Go back") { app.closeOverlay() }, ui.lp(44, 44))

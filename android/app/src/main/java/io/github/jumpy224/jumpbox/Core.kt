@@ -27,6 +27,12 @@ object Core {
     /** Download the update that was found. "" when it's saved and genuine. Slow. */
     @JvmStatic external fun downloadUpdate(path: String): String
     @JvmStatic external fun testUpdates(): Boolean
+    /** One question and one answer about saved passwords, both JSON: see core/src/passwords.rs. */
+    @JvmStatic external fun passwords(ask: String): String
+    /** An address as it's kept in history and the saved tabs. */
+    @JvmStatic external fun withoutPasswords(url: String): String
+    @JvmStatic external fun loginScript(): String
+    @JvmStatic external fun fillScript(): String
     /** The script recon runs in a page. */
     @JvmStatic external fun reconScript(): String
     /** [data] is recon::Data as JSON without the page, [page] what the script returned. */

@@ -430,6 +430,20 @@ impl Vault {
         })
     }
 
+    /// What to do about a login that was just used: nothing, or offer to add it (`false`) or to
+    /// update what's there (`true`). Without a user name, it's the one saved here if there's only one.
+    pub fn offer(&self, site: &str, user: &mut String, pass: &str) -> Option<bool> {
+        let here = self.for_site(site);
+        if user.is_empty() && here.len() == 1 {
+            user.clone_from(&here[0].user);
+        }
+        let same = here.iter().find(|e| e.user == *user);
+        if same.is_some_and(|e| e.pass == pass) || self.never().iter().any(|n| n == site) {
+            return None;
+        }
+        Some(same.is_some())
+    }
+
     /// Add, or change the entry with this `id`. Without an id, the same user on the same site is
     /// the same entry.
     pub fn save(&mut self, id: Option<u64>, site: &str, user: &str, pass: &str, now: u64) -> Result<(), Fail> {

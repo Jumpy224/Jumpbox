@@ -414,17 +414,14 @@ impl App {
     /// Is there anything to offer?
     fn compare_offer(&mut self, tab: u64) {
         let Some(o) = self.pw.offers.get_mut(&tab) else { return };
-        let v = &self.pw.vault;
-        let here = v.for_site(&o.site);
-        if o.user.is_empty() && here.len() == 1 {
-            o.user = here[0].user.clone();
-        }
-        let same = here.iter().find(|e| e.user == o.user);
-        if same.is_some_and(|e| e.pass == *o.pass) || v.never().contains(&o.site) {
-            self.pw.offers.remove(&tab);
-        } else {
-            o.update = same.is_some();
-            o.ready = true;
+        match self.pw.vault.offer(&o.site, &mut o.user, &o.pass) {
+            Some(update) => {
+                o.update = update;
+                o.ready = true;
+            }
+            None => {
+                self.pw.offers.remove(&tab);
+            }
         }
         self.row_changed();
     }

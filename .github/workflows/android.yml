@@ -8,7 +8,7 @@ name: Android
 on:
   push:
     branches: [main, android]
-    paths: ["android/**", "Cargo.toml", "src/shared.rs", "src/release.rs", "src/recon.rs", "assets/update.pub", "src/shield.rs", "src/ui/page.js", ".github/workflows/android.yml"]
+    paths: ["android/**", "Cargo.toml", "src/shared.rs", "src/release.rs", "src/recon.rs", "assets/update.pub", "src/shield.rs", "src/ui/page.js", "src/ui/login.js", "src/ui/fill.js", "src/vault.rs", "src/secrets.rs", ".github/workflows/android.yml"]
   workflow_dispatch:
   workflow_call:
     inputs:

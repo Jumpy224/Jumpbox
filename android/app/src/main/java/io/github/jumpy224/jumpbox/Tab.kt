@@ -23,6 +23,10 @@ class Tab(val id: Long, val private: Boolean, @Volatile var url: String = "", va
     /** Tab this one was opened from: Back returns there. */
     var parent: Long? = null
     var group: Long? = null
+    /** There's a sign-in form on the page. */
+    var loginForm = false
+    /** Site and user name, from the first step of a sign-in that asks for the password on the next page. */
+    var loginName: Pair<String, String>? = null
 
     val isHome get() = url.isEmpty()
     val host get() = Uri.parse(url).host.orEmpty()

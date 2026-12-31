@@ -55,7 +55,9 @@ class MainActivity : Activity() {
     lateinit var proxy: Proxy
     val permissions = Permissions(this)
     val groups = Groups(this)
-    private lateinit var screens: Screens
+    val passwords = Passwords(this)
+    lateinit var screens: Screens
+        private set
 
     val tabs = ArrayList<Tab>()
     var active: Tab? = null
@@ -73,6 +75,8 @@ class MainActivity : Activity() {
     private lateinit var address: TextView
     private lateinit var edit: EditText
     private lateinit var security: ImageView
+    /** Fills in a saved login. Only there when the page has a form for one. */
+    private lateinit var keyButton: ImageView
     private lateinit var shieldCount: TextView
     private lateinit var tabCount: TextView
     private lateinit var findBar: LinearLayout
@@ -194,11 +198,13 @@ class MainActivity : Activity() {
             setOnEditorActionListener { _, _, _ -> go(text.toString()); true }
             addTextChangedListener(onText { if (editing) suggest(it) })
         }
+        keyButton = ui.iconButton(R.drawable.i_key, "Passwords") { active?.let { passwords.tapped(it) } }.apply { visibility = View.GONE }
         pill = ui.row(security).apply {
             background = ui.press(ui.round(colors.surface, 22))
             setPadding(ui.dp(12), 0, ui.dp(12), 0)
             addView(address, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = ui.dp(8) })
             addView(edit, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f).apply { marginStart = ui.dp(8) })
+            addView(keyButton, ui.lp(42, 42))
             setOnClickListener { startEditing() }
         }
         security.layoutParams = ui.lp(17, 17)
@@ -263,6 +269,7 @@ class MainActivity : Activity() {
         }
         column = ui.column().apply {
             addView(page, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+            addView(passwords.bar)
             addView(findBar)
             addView(bar)
         }
@@ -314,14 +321,18 @@ class MainActivity : Activity() {
         if (active !== tab) active?.lastUsed = System.currentTimeMillis()
         active = tab
         tab.lastUsed = System.currentTimeMillis()
-        // Private pages stay out of screenshots and the app switcher.
-        if (tab.private) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        hideFromScreenshots(false)
         if (tab.web == null && !tab.isHome && tab.error == null && !holdPages) wake(tab)
         layoutContent()
         limitMemory()
         refreshBar()
         saveSoon()
+    }
+
+    /** Private pages always stay out of screenshots and the app switcher. */
+    private fun hideFromScreenshots(too: Boolean) {
+        if (too || active?.private == true) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
     }
 
     private fun wake(tab: Tab) {
@@ -369,6 +380,7 @@ class MainActivity : Activity() {
         tab.web = null
         Core.forgetTab(tab.id)
         permissions.cancel(tab)
+        passwords.forget(tab)
         if (tab.private && tabs.none { it.private }) {
             web.endPrivate()
             permissions.endPrivate()
@@ -410,7 +422,7 @@ class MainActivity : Activity() {
 
     private val save = Runnable {
         val keep = tabs.filter { !it.private && !it.isHome && it.url != "about:blank" }
-        store.saveTabs(keep.map { Entry(it.url, it.title, 0, it.group ?: 0) }, keep.indexOf(active), groups.json(keep))
+        store.saveTabs(keep.map { Entry(Core.withoutPasswords(it.url), it.title, 0, it.group ?: 0) }, keep.indexOf(active), groups.json(keep))
     }
 
     fun saveSoon() {
@@ -488,7 +500,17 @@ class MainActivity : Activity() {
             pill.background = ui.press(ui.round(colors.surface, 22, if (proxy.on) Groups.COLORS.getValue("orange") else 0))
         }
         refreshShield(tab)
+        refreshKey()
+        passwords.refresh()
         progress(tab)
+    }
+
+    private fun refreshKey() {
+        val saved = active?.takeIf { !editing }?.let { passwords.key(it) }
+        keyButton.visibility = if (saved == null) View.GONE else View.VISIBLE
+        pill.setPadding(ui.dp(12), 0, ui.dp(if (saved == null) 12 else 2), 0)
+        keyButton.contentDescription = if (saved == true) "Fill in your login" else "Passwords"
+        keyButton.imageTintList = android.content.res.ColorStateList.valueOf(if (saved == true) colors.accent else colors.muted)
     }
 
     // ---------------------------------------------------------------- address bar
@@ -499,6 +521,7 @@ class MainActivity : Activity() {
         editing = true
         address.visibility = View.GONE
         edit.visibility = View.VISIBLE
+        refreshKey()
         edit.imeOptions = EditorInfo.IME_ACTION_GO or EditorInfo.IME_FLAG_NO_EXTRACT_UI or
             (if (tab.private) EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING else 0)
         edit.setText(tab.url)
@@ -517,6 +540,7 @@ class MainActivity : Activity() {
         edit.visibility = View.GONE
         address.visibility = View.VISIBLE
         suggestionBox.visibility = View.GONE
+        refreshKey()
     }
 
     private fun go(input: String) {
@@ -578,11 +602,13 @@ class MainActivity : Activity() {
 
     // ---------------------------------------------------------------- overlays
 
-    fun openOverlay(view: View) {
+    /** [secret]: out of screenshots and the app switcher. */
+    fun openOverlay(view: View, secret: Boolean = false) {
         stopEditing()
         closeFind()
         cover.replace(view)
         cover.visibility = View.VISIBLE
+        hideFromScreenshots(secret)
         // Screen readers shouldn't wander into the page underneath.
         column.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
     }
@@ -590,6 +616,7 @@ class MainActivity : Activity() {
     fun closeOverlay() {
         cover.visibility = View.GONE
         cover.removeAllViews()
+        hideFromScreenshots(false)
         column.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_AUTO
         // The page may have changed underneath, or bookmarks on the start page.
         content.removeAllViews()
@@ -684,6 +711,7 @@ class MainActivity : Activity() {
 
     @Deprecated("Fine without AndroidX")
     override fun onActivityResult(request: Int, result: Int, data: Intent?) {
+        if (passwords.result(request, result, data)) return
         if (request == PICK_FILE) {
             val many = data?.clipData
             val uris = when {
@@ -768,6 +796,11 @@ class MainActivity : Activity() {
 
     fun share(url: String) = startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, url), null))
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (hasFocus) passwords.onFocus()
+    }
+
     override fun onResume() {
         super.onResume()
         updates.onReturn()
@@ -830,6 +863,7 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         tabs.forEach { sleep(it) }
         web.endPrivate()
+        passwords.end()
         worker.shutdown()
         if (current === this) current = null
         super.onDestroy()

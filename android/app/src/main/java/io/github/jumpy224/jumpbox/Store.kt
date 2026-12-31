@@ -47,6 +47,12 @@ class Store(context: Context) {
         get() = prefs.getBoolean("proxy_on", false)
         // Written straight away: forgetting it would mean going direct after a restart.
         set(v) { prefs.edit().putBoolean("proxy_on", v).commit() }
+    /** Offer to save logins. */
+    var savePasswords by Flag("save_passwords", true)
+    /** Ask for the screen lock before filling one in. */
+    var confirmFill by Flag("confirm_fill", false)
+    /** Android's own autofill, for Bitwarden and the like. */
+    var otherManagers by Flag("other_managers", true)
     var updateCheck by Flag("update_check", true)
     var lastUpdateCheck: Long
         get() = prefs.getLong("last_update_check", 0)
@@ -65,7 +71,8 @@ class Store(context: Context) {
         operator fun setValue(o: Any?, p: kotlin.reflect.KProperty<*>, v: Boolean) = prefs.edit().putBoolean(key, v).apply()
     }
 
-    fun visit(url: String, title: String) {
+    fun visit(address: String, title: String) {
+        val url = Core.withoutPasswords(address)
         val old = history.indexOfFirst { it.url == url }
         val known = if (old >= 0) history.removeAt(old).title else ""
         history.add(0, Entry(url, title.ifEmpty { known }, System.currentTimeMillis()))
@@ -73,7 +80,8 @@ class Store(context: Context) {
         save("history.json", history)
     }
 
-    fun retitle(url: String, title: String) {
+    fun retitle(address: String, title: String) {
+        val url = Core.withoutPasswords(address)
         val e = history.firstOrNull { it.url == url } ?: return
         if (e.title != title) {
             e.title = title

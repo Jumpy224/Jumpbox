@@ -22,7 +22,7 @@ PKG = "io.github.jumpy224.jumpbox.test"
 SITE = "http://10.0.2.2:8099"
 PART = next((a[7:] for a in sys.argv if a.startswith("--part=")), "all")  # to share the work between phones
 QUICK = "--quick" in sys.argv  # the everyday checks only: see .github/workflows/android.yml
-reports, requests, failed, agents, hints, missed = [], [], [], [], [], []
+reports, requests, posted, failed, agents, hints, missed = [], [], [], [], [], [], []
 
 PAGE = """<!doctype html><meta name=viewport content="width=device-width"><title>%s</title>
 <style>%s</style><h1>%s</h1><p><a id=a href="/second">Second page</a></p>
@@ -34,7 +34,22 @@ setTimeout(()=>fetch('/report?'+new URLSearchParams({page:location.pathname,ad:w
 dark:matchMedia('(prefers-color-scheme: dark)').matches,agent:navigator.userAgent,popup:!!window.opener,box:document.getElementById('box').offsetHeight})),500)</script>"""
 
 
+LOGIN = b"""<!doctype html><title>sign in</title><meta name=viewport content="width=device-width"><h1>Sign in</h1>
+<form method=post action=/in><input name=user aria-label="user box" autofocus><p><input name=pass type=password aria-label="pass box"></p><button>Go</button></form>
+<script>let l;setInterval(()=>{const v=[...document.querySelectorAll('input')].map(e=>e.value).join('|');
+if(v!==l){l=v;fetch('/report?'+new URLSearchParams({page:'/login',host:location.host,v}))}},150)</script>"""
+
+
 class Site(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        posted.append(self.rfile.read(int(self.headers.get("Content-Length", 0))).decode())
+        body = b"<title>in</title><h1>welcome</h1>"
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_GET(self):
         requests.append(self.path)
         url = urllib.parse.urlparse(self.path)
@@ -45,6 +60,8 @@ class Site(http.server.BaseHTTPRequestHandler):
         elif url.path == "/file.bin":
             body, kind = b"x" * 5000, "application/octet-stream"
             extra = [("Content-Disposition", 'attachment; filename="test file.bin"')]
+        elif url.path == "/login":
+            body = LOGIN
         elif url.path == "/recon":
             extra = [("Set-Cookie", "PHPSESSID=secretvalue; Path=/"), ("X-Powered-By", "PHP/7.4.3")]
             body = b"""<title>shop</title><meta name=viewport content="width=device-width"><h1>Shop</h1><!-- TODO remove /old-admin -->
@@ -506,6 +523,183 @@ def asking():
     back()
 
 
+def passwords():
+    """Saving and filling logins. Only over https or from the phone itself, hence localhost."""
+    here, first, second, lock = "localhost:8099", "First-pw-1", "Second-pw-2", "correct horse 9"
+    boxes = lambda: last("/login").get("v")
+    file = lambda: sh(f"su 0 cat /data/data/{PKG}/files/passwords.json")
+    secure = lambda: "SECURE" in "".join(re.findall(rf"{PKG}[\s\S]*?fl=([^\n]*)", sh("dumpsys window windows"))[:1])
+
+    def page(site=here):
+        reports.clear()
+        go(site + "/login", 2)
+        until(lambda: boxes() is not None, 8)
+        check(f"the sign-in page at {site} opens empty", last("/login").get("host") == site and boxes() == "|", str(last("/login")))
+
+    def sign_in(user, password, site=here):
+        page(site)
+        n = len(posted)
+        sh(f"input text '{user}'")
+        sh("input keyevent TAB")
+        sh(f"input text '{password}'")
+        until(lambda: boxes() == f"{user}|{password}", 5)
+        sh("input keyevent ENTER")
+        until(lambda: len(posted) > n, 8)
+
+    def screen():
+        tap("Menu")
+        tap("Passwords", wait=1.5)
+
+    if not visible("Address bar", True):
+        back()
+    adb("reverse", "tcp:8099", "tcp:8099")
+    screen()
+    shot("passwords-empty")
+    check("the Passwords screen opens", sees("Nothing saved yet"))
+    check("and stays out of screenshots", secure(), sh("dumpsys window windows | grep -m3 fl="))
+    if visible("need a newer WebView"):
+        print("   this WebView is too old to fill anything")
+        back()
+        return
+    back()
+    check("which are allowed again afterwards", not secure())
+
+    sign_in("jo", first)
+    check("it offers to save a login", sees("Save this login?") and sees("localhost:8099 · jo"))
+    shot("offer")
+    check("and writes nothing before you say so", "jumpbox_passwords" not in file())
+    time.sleep(.8)
+    tap("Save", wait=2)
+    text = file()
+    check("saving writes an encrypted file", '"lock": "system"' in text and first not in text and "localhost" not in text, text[:200])
+    page()
+    check("the key shows up", sees("Fill in your login", True))
+    shot("key")
+    check("nothing is filled in by itself", boxes() == "|", str(boxes()))
+    tap("Fill in your login", wait=1.5)
+    check("tapping it fills the form in", boxes() == f"jo|{first}", str(boxes()))
+
+    # Everywhere else.
+    page("127.0.0.1:8099")
+    check("another site isn't offered it", sees("Passwords", True) and not visible("Fill in your login", True))
+    tap("Passwords", wait=1.5)
+    check("and is told so", sees("Nothing saved for"))
+    back()
+    page("10.0.2.2:8099")
+    tap("Passwords", wait=1.5)
+    check("a page without encryption gets nothing", sees("isn't encrypted") and boxes() == "|", str(boxes()))
+    tap("OK")
+    sign_in("jo", first, "10.0.2.2:8099")
+    time.sleep(1.5)
+    check("and nothing typed there is saved", not visible("Save this login?"))
+
+    sign_in("jo", second)
+    check("a new password is offered as an update", sees("Update this password?"))
+    time.sleep(.8)
+    tap("Update", wait=2)
+    sign_in("ann", first)
+    sees("Save this login?")
+    time.sleep(.8)
+    tap("Never for this site", wait=2)
+    sign_in("ann", first)
+    time.sleep(1.5)
+    check("never means never", not visible("Save this login?"))
+
+    # With a screen lock, showing one asks who you are.
+    sh("locksettings set-pin 1234")
+    screen()
+    check("it's in the list, without the password", sees("jo", True) and not visible(second))
+    shot("passwords")
+    tap("http://localhost:8099", wait=1.5)
+    tap("Show password", wait=3)
+    check("showing it asks for the screen lock first", not visible(second) and "onfirm" in sh("dumpsys window | grep mCurrentFocus"), sh("dumpsys window | grep mCurrentFocus"))
+    sh("input text 1234")
+    sh("input keyevent ENTER")
+    check("and then shows the new one", sees(second, True))
+    tap("Close" if visible("Close", True) else "CLOSE")
+    tap("http://localhost:8099", wait=1.5)
+    tap("Edit", wait=1.5)
+    check("it can be edited", sees("Edit login"))
+    tap("Cancel" if visible("Cancel", True) else "CANCEL")
+
+    # Back up, delete, restore.
+    scroll_to("Back up…")
+    tap("Back up…", wait=1.5)
+    sh(f"input text '{lock.replace(' ', '%s')}'")
+    tap("Once more")
+    sh("input text nope")
+    tap("Next" if visible("Next", True) else "NEXT", wait=1.5)
+    check("a backup password typed wrong is caught", sees("are different"))
+    sh("input keyevent MOVE_END")
+    sh("input keyevent " + " ".join(["DEL"] * 6))
+    sh(f"input text '{lock.replace(' ', '%s')}'")
+    tap("Next" if visible("Next", True) else "NEXT", wait=4)
+    shot("backup")
+    tap("Save" if visible("Save", True) else "SAVE", wait=3)
+    check("a backup is saved where you choose", sees("Backup saved"))
+    tap("OK")
+    kept = sh("cat /sdcard/Download/jumpbox-passwords.backup")
+    check("and is encrypted", '"lock": "password"' in kept and second not in kept and "localhost" not in kept, kept[:200])
+    scroll_up()
+    tap("http://localhost:8099", wait=1.5)
+    tap("Delete", wait=1)
+    tap("Delete" if visible("Delete", True) else "DELETE", wait=2)
+    check("a login can be deleted", sees("Nothing saved yet"))
+    scroll_to("Restore a backup…")
+    tap("Restore a backup…", wait=4)
+    shot("restore")
+    tap("jumpbox-passwords.backup", wait=3)
+    sh("input text wrongwrong")
+    tap("Restore" if visible("Restore", True) else "RESTORE", wait=3)
+    check("the wrong backup password is refused", sees("isn't right"))
+    sh("input keyevent MOVE_END")
+    sh("input keyevent " + " ".join(["DEL"] * 12))
+    sh(f"input text '{lock.replace(' ', '%s')}'")
+    tap("Restore" if visible("Restore", True) else "RESTORE", wait=3)
+    check("the right one brings it back", sees("Restored 1 login"))
+    tap("OK")
+    sh("locksettings clear --old 1234")
+    back()
+
+    # The next day.
+    sh("input keyevent HOME")
+    time.sleep(1)
+    sh(f"am force-stop {PKG}")
+    sh(f"am start -W -n {PKG}/io.github.jumpy224.jumpbox.MainActivity")
+    time.sleep(4)
+    page()
+    tap("Fill in your login", wait=2)
+    check("it still fills after a restart", boxes() == f"jo|{second}", str(boxes()))
+
+    tap("Menu")
+    tap("New private tab", wait=2)
+    if not visible("Private tabs need"):
+        page()
+        tap("Fill in your login", wait=2)
+        check("private tabs can be filled", boxes() == f"jo|{second}", str(boxes()))
+        sign_in("priv", "Private-pw-3")
+        time.sleep(1.5)
+        check("but nothing is saved from them", not visible("Save this login?"))
+    tap("Tabs", wait=2)
+    tap("Tabs", wait=1)
+    back()
+    go("localhost:8099/kept?user=jo&password=in-the-address-4", 3)
+    tap("Menu")
+    tap("History")
+    check("a password in an address stays out of history", sees("localhost:8099/kept") and not visible("in-the-address-4"))
+    back()
+    time.sleep(1.5)
+    stored = sh(f"su 0 grep -rlE '{first}|{second}|{lock}|Private-pw-3|in-the-address-4' /data/data/{PKG}/files /data/data/{PKG}/shared_prefs")
+    check("no password can be read from Jumpbox's files", not stored.strip(), stored)
+    check("or the phone's log", not re.search(f"{first}|{second}|{lock}|Private-pw-3", adb("logcat", "-d")))
+
+
+def scroll_up():
+    for _ in range(3):
+        sh("input swipe 500 700 500 1500 200")
+    time.sleep(.6)
+
+
 def updating(folder):
     """An old copy finds a newer release, refuses fakes, then installs the real one."""
     serve = {"tamper": None}
@@ -818,6 +1012,7 @@ def main():
 
     if PART in ("1", "all"):
         browsing(old)
+        passwords()
     if PART in ("2", "all"):
         everything_else(old)
     if PART in ("3", "all"):
