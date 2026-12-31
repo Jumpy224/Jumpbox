@@ -291,9 +291,9 @@ def setting(**changes):
     """Change settings like the Settings page does. Some restart the browser process, so wait."""
     old = ui("chrome")["id"] if "third_party_cookies" in changes else None
     go("jumpbox://settings")
-    page = ui("settings")
-    until(lambda: run(page, "!!document.getElementById('pscope')"))
-    run(page, "".join(f"(e=>{{e.type==='checkbox'?e.checked={json.dumps(v)}:e.value={json.dumps(str(int(v)))};e.dispatchEvent(new Event('change',{{bubbles:true}}))}})(document.querySelector({json.dumps('#pscope' if k == 'proxy_all_tabs' else f'[data-key={k}]')}));" for k, v in changes.items()))
+    time.sleep(1)
+    js = "".join(f"(e=>{{e.type==='checkbox'?e.checked={json.dumps(v)}:e.value={json.dumps(str(int(v)))};e.dispatchEvent(new Event('change',{{bubbles:true}}))}})(document.querySelector({json.dumps('#pscope' if k == 'proxy_all_tabs' else f'[data-key={k}]')}));" for k, v in changes.items()) + "true"
+    until(lambda: run(ui("settings"), js))  # again if the page was still loading
     time.sleep(2)
     if old:
         check("the browser comes back after a restart of its engine", until(lambda: ui("chrome") and ui("chrome")["id"] != old and ui("settings"), 40), str(changes))
