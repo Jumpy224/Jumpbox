@@ -129,7 +129,7 @@ mod tests {
         assert_eq!(ask(json!({"do": "get", "id": id}))["pass"], "pass one");
         assert_eq!(ask(json!({"do": "offer", "site": "https://a.example", "user": "", "pass": "two"})), json!({"offer": true, "update": true, "user": "jo"}));
         // Renamed, with the password left as it was.
-        ask(json!({"do": "save", "id": id, "site": "https://a.example", "user": "ann", "pass": ""}));
+        ask(json!({"do": "save", "id": id, "site": "https://a.example", "user": "ann@mail", "pass": ""}));
         assert_eq!(ask(json!({"do": "get", "id": id}))["pass"], "pass one");
         assert_eq!(ask(json!({"do": "never", "site": "https://b.example", "on": true}))["never"], json!(["https://b.example"]));
         assert!(ask(json!({"do": "start_over"}))["error"].is_string());
@@ -144,8 +144,8 @@ mod tests {
         let s = ask(json!({"do": "load", "path": path}));
         assert_eq!((s["state"].as_str(), s["sealed"].as_str(), s["list"].as_array().unwrap().len()), (Some("closed"), Some("s"), 0));
         assert!(ask(json!({"do": "get", "id": id}))["error"].is_string());
-        assert_eq!(ask(json!({"do": "open", "key": key}))["list"][0]["user"], "ann");
-        assert!(!std::fs::read_to_string(&path).unwrap().contains("ann"));
+        assert_eq!(ask(json!({"do": "open", "key": key}))["list"][0]["user"], "ann@mail");
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("ann@mail"));
         std::fs::write(&path, "{").unwrap();
         std::fs::remove_file(path.with_extension("bak")).unwrap();
         assert_eq!(ask(json!({"do": "load", "path": path}))["state"], "damaged");
