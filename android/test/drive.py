@@ -241,6 +241,16 @@ def shot(name):
     print(f"@@shot {name} {base64.b64encode(jpg).decode()}", flush=True)
 
 
+def hidden_shot(name):
+    """What's kept out of screenshots can still be seen on the emulator's own window."""
+    subprocess.run("rm -rf /tmp/hidden; mkdir /tmp/hidden", shell=True)
+    adb("emu", "screenrecord", "screenshot", "/tmp/hidden")
+    png = subprocess.run("cat /tmp/hidden/*.png", shell=True, capture_output=True).stdout
+    if png:
+        jpg = subprocess.run(["convert", "png:-", "-resize", "300x", "-quality", "45", "jpg:-"], input=png, capture_output=True).stdout
+        print(f"@@shot {name} {base64.b64encode(jpg).decode()}", flush=True)
+
+
 def flash(what, action, seconds=6):
     """Record the screen during `action` and count frames that are mostly white."""
     rec = subprocess.Popen(["adb", "shell", f"screenrecord --time-limit {seconds} /sdcard/r.mp4"])
@@ -540,6 +550,7 @@ def passwords():
         page(site)
         n = len(posted)
         sh(f"input text '{user}'")
+        until(lambda: boxes() == f"{user}|", 5)  # or Tab overtakes the last letters
         sh("input keyevent TAB")
         sh(f"input text '{password}'")
         until(lambda: boxes() == f"{user}|{password}", 5)
@@ -609,10 +620,10 @@ def passwords():
     sh("locksettings set-pin 1234")
     screen()
     check("it's in the list, without the password", sees("jo", True) and not visible(second))
-    shot("passwords")
+    hidden_shot("passwords")
     tap("http://localhost:8099", wait=1.5)
     tap("Show password", wait=3)
-    check("showing it asks for the screen lock first", not visible(second) and "onfirm" in sh("dumpsys window | grep mCurrentFocus"), sh("dumpsys window | grep mCurrentFocus"))
+    check("showing it asks for the screen lock first", not visible(second) and re.search("onfirm|Biometric", sh("dumpsys window | grep mCurrentFocus")), sh("dumpsys window | grep mCurrentFocus"))
     sh("input text 1234")
     sh("input keyevent ENTER")
     check("and then shows the new one", sees(second, True))
@@ -624,6 +635,7 @@ def passwords():
 
     # Back up, delete, restore.
     scroll_to("Back up…")
+    hidden_shot("passwords-end")
     tap("Back up…", wait=1.5)
     sh(f"input text '{lock.replace(' ', '%s')}'")
     tap("Once more")
@@ -680,9 +692,8 @@ def passwords():
         sign_in("priv", "Private-pw-3")
         time.sleep(1.5)
         check("but nothing is saved from them", not visible("Save this login?"))
-    tap("Tabs", wait=2)
-    tap("Tabs", wait=1)
-    back()
+    tap("Menu")
+    tap("New tab", wait=1.5)
     go("localhost:8099/kept?user=jo&password=in-the-address-4", 3)
     tap("Menu")
     tap("History")
