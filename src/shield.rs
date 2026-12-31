@@ -88,8 +88,8 @@ pub struct Upgrading {
     pub http: String,
     pub https: String,
     pub tries: u32,
-    /// The https address has started to load.
-    pub started: bool,
+    /// The engine's number for the attempt over https, once it has started.
+    pub nav: Option<u64>,
 }
 
 impl Shield {

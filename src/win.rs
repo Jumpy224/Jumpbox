@@ -13,8 +13,8 @@ use tao::event_loop::EventLoopProxy;
 use webview2_com::Microsoft::Web::WebView2::Win32::*;
 use webview2_com::{
     take_pwstr, CallDevToolsProtocolMethodCompletedHandler, ContainsFullScreenElementChangedEventHandler,
-    ExecuteScriptCompletedHandler, GetCookiesCompletedHandler, GetNonDefaultPermissionSettingsCompletedHandler,
-    NavigationCompletedEventHandler, PermissionRequestedEventHandler, ServerCertificateErrorDetectedEventHandler, SetPermissionStateCompletedHandler,
+    DevToolsProtocolEventReceivedEventHandler, ExecuteScriptCompletedHandler, GetCookiesCompletedHandler, GetNonDefaultPermissionSettingsCompletedHandler,
+    NavigationCompletedEventHandler, NavigationStartingEventHandler, PermissionRequestedEventHandler, ServerCertificateErrorDetectedEventHandler, SetPermissionStateCompletedHandler,
     TrySuspendCompletedHandler, WebResourceRequestedEventHandler, WebResourceResponseReceivedEventHandler,
 };
 use windows::core::{w, Interface, BOOL, HSTRING, PWSTR};
@@ -467,18 +467,39 @@ pub fn recon(webview: &WebView, tab: u64, proxied: bool, log: crate::requests::S
         let _ = unsafe { jar.GetCookies(&HSTRING::from(page), &handler) };
     };
     // First: the certificate, which only the developer tools interface gives out.
-    let origin = crate::permissions::site_of(&url).filter(|o| o.starts_with("https:"));
-    let Some(origin) = origin else { return cookies(data) };
-    let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |_, json| {
+    // It arrives as an event when "Security" is turned on, before the answer to turning it on.
+    if !url.starts_with("https:") {
+        return cookies(data);
+    }
+    let Ok(events) = (unsafe { core.GetDevToolsProtocolEventReceiver(w!("Security.visibleSecurityStateChanged")) }) else {
+        return cookies(data);
+    };
+    let found = Rc::new(RefCell::new(None));
+    let seen = found.clone();
+    let on_event = DevToolsProtocolEventReceivedEventHandler::create(Box::new(move |_, args| {
         use base64::{engine::general_purpose::STANDARD, Engine};
-        let v: serde_json::Value = serde_json::from_str(&json).unwrap_or_default();
-        let der = v["tableNames"][0].as_str().and_then(|s| STANDARD.decode(s).ok());
-        data.cert = der.and_then(|d| crate::der::describe(&d, crate::storage::now_secs() as i64));
+        let Some(args) = args else { return Ok(()) };
+        let v: serde_json::Value = serde_json::from_str(&text(|p| unsafe { args.ParameterObjectAsJson(p) })).unwrap_or_default();
+        let der = v["visibleSecurityState"]["certificateSecurityState"]["certificate"][0].as_str().and_then(|s| STANDARD.decode(s).ok());
+        if let Some(c) = der.and_then(|d| crate::der::describe(&d, crate::storage::now_secs() as i64)) {
+            *seen.borrow_mut() = Some(c);
+        }
+        Ok(())
+    }));
+    let mut token = 0i64;
+    let _ = unsafe { events.add_DevToolsProtocolEventReceived(&on_event, &mut token) };
+    let off = core.clone();
+    let on = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(move |_, _| {
+        data.cert = found.borrow_mut().take();
+        let ignore = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|_, _| Ok(())));
+        unsafe {
+            let _ = events.remove_DevToolsProtocolEventReceived(token);
+            let _ = off.CallDevToolsProtocolMethod(w!("Security.disable"), w!("{}"), &ignore);
+        }
         cookies(data);
         Ok(())
     }));
-    let ask = serde_json::json!({ "origin": origin }).to_string();
-    let _ = unsafe { core.CallDevToolsProtocolMethod(w!("Network.getCertificate"), &HSTRING::from(ask), &handler) };
+    let _ = unsafe { core.CallDevToolsProtocolMethod(w!("Security.enable"), w!("{}"), &on) };
 }
 
 /// Accept whatever certificate the testing proxy presents. Only for tabs that go through a proxy
@@ -572,21 +593,33 @@ pub fn https_only_ui(webview: &WebView, shield: Rc<RefCell<Shield>>) {
 /// When a page that was upgraded from http can't be reached securely, show the warning page
 /// instead of the engine's error.
 pub fn watch_https_failures(webview: &WebView, tab: u64, shield: Rc<RefCell<Shield>>, proxy: EventLoopProxy<UserEvent>) {
+    // After wry's own handler, so an address we're about to change has already been stopped.
+    let starting = shield.clone();
+    let started = NavigationStartingEventHandler::create(Box::new(move |_, args| {
+        if let (Some(args), Ok(mut sh)) = (args, starting.try_borrow_mut()) {
+            let mut nav = 0;
+            unsafe { args.NavigationId(&mut nav)? };
+            sh.upgrade_started(tab, &text(|p| unsafe { args.Uri(p) }), nav);
+        }
+        Ok(())
+    }));
     let handler = NavigationCompletedEventHandler::create(Box::new(move |_, args| {
         let (Some(args), Ok(mut sh)) = (args, shield.try_borrow_mut()) else { return Ok(()) };
         let mut why = COREWEBVIEW2_WEB_ERROR_STATUS::default();
+        let mut nav = 0;
         unsafe { args.WebErrorStatus(&mut why)? };
-        let ok = flag(|b| unsafe { args.IsSuccess(b) });
-        // Stopped by us (the http attempt), the user or another page isn't a failure.
-        if !ok && why == COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED {
-            return Ok(());
-        }
-        if let Some(url) = sh.upgrade_ended(tab, ok) {
+        unsafe { args.NavigationId(&mut nav)? };
+        // Stopping it isn't a failure either.
+        let ok = flag(|b| unsafe { args.IsSuccess(b) }) || why == COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED;
+        if let Some(url) = sh.upgrade_ended(tab, nav, ok) {
             let _ = proxy.send_event(UserEvent::HttpsFailed { tab, url });
         }
         Ok(())
     }));
     let mut token = 0i64;
+    if let Err(e) = unsafe { webview.webview().add_NavigationStarting(&started, &mut token) } {
+        eprintln!("jumpbox: could not watch page loads: {e}");
+    }
     if let Err(e) = unsafe { webview.webview().add_NavigationCompleted(&handler, &mut token) } {
         eprintln!("jumpbox: could not watch page loads: {e}");
     }

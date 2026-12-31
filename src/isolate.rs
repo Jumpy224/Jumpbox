@@ -150,11 +150,9 @@ impl Shield {
     pub fn upgrade(&mut self, tab: u64, url: &str) -> Option<String> {
         let to = if self.https_only { upgraded(url, &self.http_allowed) } else { None };
         let Some(to) = to else {
-            match self.upgrading.get_mut(&tab) {
-                Some(u) if u.https == url => u.started = true,
-                // Somewhere else now: if that fails, it isn't because of us.
-                Some(_) => drop(self.upgrading.remove(&tab)),
-                None => {}
+            // Somewhere else now: if that fails, it isn't because of us.
+            if self.upgrading.get(&tab).is_some_and(|u| u.https != url) {
+                self.upgrading.remove(&tab);
             }
             return None;
         };
@@ -164,15 +162,21 @@ impl Shield {
             self.upgrading.remove(&tab);
             return Some(format!("{}?u={}", crate::pages::url("insecure"), crate::shared::encode_query(url)));
         }
-        self.upgrading.insert(tab, Upgrading { http: url.into(), https: to.clone(), tries, started: false });
+        self.upgrading.insert(tab, Upgrading { http: url.into(), https: to.clone(), tries, nav: None });
         Some(to)
+    }
+
+    pub fn upgrade_started(&mut self, tab: u64, url: &str, nav: u64) {
+        if let Some(u) = self.upgrading.get_mut(&tab).filter(|u| u.https == url) {
+            u.nav = Some(nav);
+        }
     }
 
     /// A page finished opening, or failed to. The http address to warn about, if it was one we
     /// had upgraded that couldn't be reached.
-    pub fn upgrade_ended(&mut self, tab: u64, ok: bool) -> Option<String> {
-        if !self.upgrading.get(&tab)?.started {
-            return None; // the http attempt we stopped
+    pub fn upgrade_ended(&mut self, tab: u64, nav: u64, ok: bool) -> Option<String> {
+        if self.upgrading.get(&tab)?.nav != Some(nav) {
+            return None; // the http attempt we stopped, or the page before
         }
         self.upgrading.remove(&tab).filter(|_| !ok).map(|u| u.http)
     }
@@ -437,19 +441,23 @@ mod tests {
         s.https_only = true;
         // Works over https.
         assert_eq!(s.upgrade(1, http).as_deref(), Some(https));
-        assert_eq!(s.upgrade_ended(1, false), None, "that was the http attempt being stopped");
+        assert_eq!(s.upgrade_ended(1, 10, false), None, "that was the http attempt being stopped");
         assert_eq!(s.upgrade(1, https), None);
-        assert_eq!(s.upgrade_ended(1, true), None);
-        // Doesn't.
+        s.upgrade_started(1, https, 11);
+        assert_eq!(s.upgrade_ended(1, 11, true), None);
+        // Doesn't, and the page before it was still finishing.
         s.upgrade(1, http);
         s.upgrade(1, https);
-        assert_eq!(s.upgrade_ended(1, false).as_deref(), Some(http));
-        assert_eq!(s.upgrade_ended(1, false), None, "only once");
+        s.upgrade_started(1, https, 21);
+        assert_eq!(s.upgrade_ended(1, 19, true), None);
+        assert_eq!(s.upgrade_ended(1, 21, false).as_deref(), Some(http));
+        assert_eq!(s.upgrade_ended(1, 21, false), None, "only once");
         // A redirect elsewhere fails: not ours to warn about.
         s.upgrade(1, http);
         s.upgrade(1, https);
+        s.upgrade_started(1, https, 31);
         s.upgrade(1, "https://b.example/");
-        assert_eq!(s.upgrade_ended(1, false), None);
+        assert_eq!(s.upgrade_ended(1, 31, false), None);
         // https that redirects to http for ever.
         for _ in 0..3 {
             assert_eq!(s.upgrade(1, http).as_deref(), Some(https));
