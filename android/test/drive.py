@@ -408,9 +408,10 @@ def gestures(old):
         return requests.count(path) - before
 
     go(SITE + "/short")
-    got = pulls("/short")
+    time.sleep(2)  # drawn, not just loaded
+    got = [pulls("/short") for _ in range(3)]
     shot("pulled")
-    check("pulling down refreshes, once", got == 1, str(got))
+    check("pulling down refreshes, once", got == [1, 1, 1], str(got))
     check("a little pull doesn't", pulls("/short", .3, .36) == 0)
     go(SITE + "/tall")
     check("a longer page too", pulls("/tall") == 1)

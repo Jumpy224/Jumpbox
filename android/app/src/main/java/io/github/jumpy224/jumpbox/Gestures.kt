@@ -93,6 +93,8 @@ class PullDown(c: Context, private val ui: Ui) : FrameLayout(c) {
     /** Is there a page on screen that's at its top? */
     var canPull: () -> Boolean = { false }
     var onRefresh: () -> Unit = {}
+    /** Asks the page if this is fine there, at a spot given as parts of its width and height. */
+    var mayPull: (Float, Float, (Boolean) -> Unit) -> Unit = { _, _, _ -> }
 
     private val slop = ViewConfiguration.get(c).scaledTouchSlop
     private val icon = ui.icon(R.drawable.i_reload, ui.p.muted)
@@ -110,6 +112,8 @@ class PullDown(c: Context, private val ui: Ui) : FrameLayout(c) {
     private var fromY = 0f
     private var lastY = 0f
     private var possible = false
+    private var asked = false
+    private var gesture = 0
     /** Where the finger was when the page had nowhere left to go. */
     private var edge: Float? = null
     private var pulling = false
@@ -120,7 +124,10 @@ class PullDown(c: Context, private val ui: Ui) : FrameLayout(c) {
 
     /** From [PageView]. It comes a little after the movement it's about. */
     fun pageIsAtTop() {
-        if (possible && edge == null && lastY > fromY) edge = lastY
+        if (!possible || asked || lastY <= fromY || width == 0 || height == 0) return
+        asked = true
+        val now = gesture
+        mayPull(fromX / width, fromY / height) { if (it && possible && now == gesture) edge = lastY }
     }
 
     // The page asks to keep the gesture as soon as it scrolls. It only loses one it can't use.
@@ -133,6 +140,8 @@ class PullDown(c: Context, private val ui: Ui) : FrameLayout(c) {
                 fromY = e.y
                 lastY = e.y
                 edge = null
+                asked = false
+                gesture++
                 pulling = false
                 possible = canPull()
             }

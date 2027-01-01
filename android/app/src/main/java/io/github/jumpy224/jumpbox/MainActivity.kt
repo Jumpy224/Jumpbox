@@ -274,6 +274,14 @@ class MainActivity : Activity() {
         around = PullDown(this, ui).apply {
             canPull = { active?.web?.let { content.getChildAt(0) === it && !editing && !it.canScrollVertically(-1) } == true }
             onRefresh = { active?.let { reload(it) } }
+            mayPull = { x, y, answer ->
+                // Sites can say they don't want this. And before about 2020, WebView also called it
+                // the top of the page when a list inside it was being scrolled.
+                active?.web?.evaluateJavascript("""(()=>{const keep=e=>(e&&getComputedStyle(e).overscrollBehaviorY||'auto')!=='auto';
+                    if(keep(document.documentElement)||keep(document.body))return 0;
+                    for(let e=document.elementFromPoint($x*innerWidth,$y*innerHeight);e;e=e.parentElement)if(e.scrollTop>0&&e!==document.scrollingElement)return 0;
+                    return 1})()""") { answer(it == "1") }
+            }
             addView(content, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             addView(suggestionBox, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             addView(progressBar, FrameLayout.LayoutParams(MATCH_PARENT, ui.dp(3), Gravity.BOTTOM))

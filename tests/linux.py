@@ -120,13 +120,18 @@ BOOKMARKS = """<!DOCTYPE NETSCAPE-Bookmark-file-1>
 
 def choose_file(path):
     click("Import…")
-    if not until(lambda: find("Open", "push button") or find("Open", "button"), 10):
+    button = lambda: find("Open", "push button") or find("Open", "button")
+    if not until(button, 10):
         raise Exception("no file chooser")
-    time.sleep(.5)
-    key("ctrl+l")
-    write(str(path))
-    time.sleep(.5)
+    for _ in range(4):  # it takes a moment before it listens
+        time.sleep(.7)
+        key("ctrl+l")
+        key("ctrl+a")
+        write(str(path))
+        if until(lambda: str(path) in words(), 2):
+            break
     key("Return")
+    until(lambda: not button(), 5)
 
 
 def bookmarks():
