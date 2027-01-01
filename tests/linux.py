@@ -48,6 +48,8 @@ class Site(http.server.SimpleHTTPRequestHandler):
             self.path = "/" + Site.updates + self.path[len("/update"):]
             return super().do_GET()
         name = self.path.split("?")[0].strip("/") or "home"
+        if name == "slow-list":
+            Site.hold.wait(60)
         body = (HOSTILE if name == "hostile" else PAGE.format(name)).encode()
         self.send_response(404 if self.path.startswith("/update/") else 200)
         self.send_header("Content-Type", "text/html")
@@ -59,6 +61,7 @@ class Site(http.server.SimpleHTTPRequestHandler):
         pass
 
 
+Site.hold = threading.Event()  # a filter list that arrives when we say so
 Site.updates = ""  # the folder updates come from, if there are any
 
 
@@ -118,11 +121,12 @@ BOOKMARKS = """<!DOCTYPE NETSCAPE-Bookmark-file-1>
 """
 
 
-def choose_file(path):
+def choose_file(path, meanwhile=lambda: None):
     click("Import…")
     button = lambda: find("Open", "push button") or find("Open", "button")
     if not until(button, 10):
         raise Exception("no file chooser")
+    meanwhile()
     for _ in range(4):  # it takes a moment before it listens
         time.sleep(.7)
         key("ctrl+l")
@@ -142,9 +146,11 @@ def bookmarks():
     good, bad = app.home / "chrome.html", app.home / "page.html"
     good.write_text(BOOKMARKS.replace("{0}", SITE))
     bad.write_text("<a href='https://a.example/'>just a page</a>")
+    (app.data / "settings.json").write_text(json.dumps({"filter_lists": [{"name": "slow", "url": f"{SITE}/slow-list", "enabled": True}]}))
     app.start(FILES / "jumpbox", "jumpbox://settings")
     click("Privacy & data", "link")
-    choose_file(bad)
+    # The page changes under the file chooser when the ad blocker's lists arrive.
+    choose_file(bad, lambda: (Site.hold.set(), time.sleep(3)))
     check("says when it isn't a bookmark file", sees("isn't a bookmark file"), words()[-900:] + app.said())
     choose_file(good)
     check("imports", sees("Imported 3 bookmarks."))

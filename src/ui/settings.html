@@ -50,6 +50,8 @@
 <body>
   <nav id="nav"></nav>
   <main id="main"></main>
+  <!-- Out here because what's above is made again whenever something changes, also while someone is choosing. -->
+  <div id="files" hidden><input type="file" id="wpfile" accept="image/*"><input type="file" id="bmfile" accept=".html,.htm,text/html"></div>
   <div id="toast">Saved</div>
 <script>
 (() => {
@@ -138,7 +140,7 @@
       ${s.wallpaper.startsWith('file:') ? item('Your image', 'Stored in your profile folder', `<button class="btn" id="wppick">Choose a different image…</button>`) : ''}
       ${s.wallpaper ? item('Dim wallpaper', 'Keeps text readable', `<input type="range" min="0" max="85" data-key="wallpaper_dim" data-type="int" value="${s.wallpaper_dim}" style="width:200px;accent-color:var(--accent)">`) : ''}
       ${s.wallpaper ? item('Blur wallpaper', '', `<input type="range" min="0" max="30" data-key="wallpaper_blur" data-type="int" value="${s.wallpaper_blur}" style="width:200px;accent-color:var(--accent)">`) : ''}
-    </div><input type="file" id="wpfile" accept="image/*" hidden></section>
+    </div></section>
 
     <section id="search"><h2>Search</h2><div class="card">
       ${item('Search engine', 'Used by the address bar and new tab page', select('search_engine', s.search_engine,
@@ -206,7 +208,7 @@
       ${item('Downloads list', 'Files stay on disk', `<button class="btn" data-clear="downloads">Clear list</button>`)}
       ${item('Recently closed tabs', '', `<button class="btn" data-clear="closed">Clear</button>`)}
       ${item('Reset settings', 'Bookmarks, history and session are kept', `<button class="btn danger" id="reset">Reset</button>`)}
-    </div><input type="file" id="bmfile" accept=".html,.htm,text/html" hidden></section>
+    </div></section>
 
     <section id="about"><h2>About</h2><div class="card">
       ${item('Jumpbox ' + esc(D.version), 'Rendering engine: ' + esc(D.engine), `<a class="btn" href="/" onclick="send({cmd:'open',url:'jumpbox://about'});return false">${icon('info')} About</a>`)}
@@ -238,24 +240,6 @@
     if (el.id === 'wpurl') {
       const u = el.value.trim();
       if (/^https?:\/\//.test(u)) { cfg.wallpaper = u; save(); }
-      return;
-    }
-    if (el.id === 'wpfile') {
-      const f = el.files[0];
-      el.value = '';
-      if (!f) { render(); return; }
-      const r = new FileReader();
-      r.onload = () => send({ cmd: 'wallpaper_upload', data: r.result });
-      r.readAsDataURL(f);
-      return;
-    }
-    if (el.id === 'bmfile') {
-      const f = el.files[0];
-      el.value = '';
-      if (!f) return;
-      if (f.size > 60e6) { window.jumpbox.onBookmarks('That file is too big to be bookmarks.'); return; }
-      // Without the icons, which are most of the file.
-      f.text().then(t => send({ cmd: 'bookmarks_import', file: t.replace(/ ICON="[^"]*"/g, '') }), () => window.jumpbox.onBookmarks('Couldn\'t read that file.'));
       return;
     }
     if (el.dataset.key) {
@@ -318,7 +302,28 @@
       ask('Reset all settings to their defaults?', 'Reset').then(ok => { if (ok) { send({ cmd: 'settings_reset' }); setTimeout(() => send({ cmd: 'settings_get' }), 150); rendered = false; } });
     }
   });
-  main.addEventListener('cancel', e => { if (e.target.id === 'wpfile') render(); }, true);
+  $('#files').addEventListener('change', e => {
+    const el = e.target;
+    if (el.id === 'wpfile') {
+      const f = el.files[0];
+      el.value = '';
+      if (!f) { render(); return; }
+      const r = new FileReader();
+      r.onload = () => send({ cmd: 'wallpaper_upload', data: r.result });
+      r.readAsDataURL(f);
+      return;
+    }
+    if (el.id === 'bmfile') {
+      const f = el.files[0];
+      el.value = '';
+      if (!f) return;
+      if (f.size > 60e6) { window.jumpbox.onBookmarks('That file is too big to be bookmarks.'); return; }
+      // Without the icons, which are most of the file.
+      f.text().then(t => send({ cmd: 'bookmarks_import', file: t.replace(/ ICON="[^"]*"/g, '') }), () => window.jumpbox.onBookmarks('Couldn\'t read that file.'));
+      return;
+    }
+  });
+  $('#files').addEventListener('cancel', e => { if (e.target.id === 'wpfile') render(); }, true);
   main.addEventListener('keydown', e => {
     if (e.key === 'Enter' && e.target.id === 'lu') $('#addlist').click();
     if (e.key === 'Enter' && e.target.id === 'ah') $('#addallow').click();

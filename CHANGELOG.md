@@ -10,6 +10,9 @@ computer or just a phone.
 - Bring your bookmarks with you: import them from Chrome, Firefox or any other browser, and export them to move them somewhere else.
 - See what changed after an update, right in Jumpbox.
 
+### Linux and Windows
+- Fixed: a wallpaper picked in the settings sometimes didn't do anything.
+
 ### Linux
 - There's now a .deb for Kubuntu, Ubuntu, Linux Mint and Debian. It installs with a double-click, and still updates from the button in Jumpbox after asking for your password.
 
