@@ -408,7 +408,9 @@ def gestures(old):
     tap("Address bar", wait=1.5)
     shot("typing")
     typing = box("Edit address")
-    check("typing an address gets the whole bar", shown and typing and (shown[0], shown[2]) == (typing[0], typing[2]), f"{shown} {typing}")
+    # All of it but the icon on the left and the rounding on the right.
+    wide = shown and typing and (shown[2] - shown[0])
+    check("typing an address gets the whole bar", wide and typing[0] - shown[0] < wide / 5 and shown[2] - typing[2] < wide / 10, f"{shown} {typing}")
     sh("input keyevent ENTER")
     time.sleep(2)
     check("and goes there", sees("three", True))
