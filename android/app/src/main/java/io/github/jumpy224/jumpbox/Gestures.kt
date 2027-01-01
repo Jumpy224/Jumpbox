@@ -122,20 +122,25 @@ class PullDown(c: Context, private val ui: Ui) : FrameLayout(c) {
     /** On top of whatever was added before. */
     fun addBadge() = addView(badge, LayoutParams(size.toInt(), size.toInt(), Gravity.TOP or Gravity.CENTER_HORIZONTAL))
 
+    private var began = 0L
+    private fun log(what: String) { android.util.Log.d("JumpboxPull", "$what +${android.os.SystemClock.uptimeMillis() - began} y=$lastY") }
+
     /** From [PageView]. It comes a little after the movement it's about. */
     fun pageIsAtTop() {
+        log("over possible=$possible asked=$asked")
         if (!possible || asked || lastY <= fromY || width == 0 || height == 0) return
         asked = true
         val now = gesture
         // Counted from here, so a page that takes its time to answer doesn't make the pull longer.
         val from = lastY
-        mayPull(fromX / width, fromY / height) { if (it && possible && now == gesture) edge = from }
+        mayPull(fromX / width, fromY / height) { log("answer $it possible=$possible same=${now == gesture}"); if (it && possible && now == gesture) edge = from }
     }
 
     // The page asks to keep the gesture as soon as it scrolls. It only loses one it can't use.
     override fun requestDisallowInterceptTouchEvent(no: Boolean) {}
 
     override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
+        if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) log("up, never pulled")
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 fromX = e.x
@@ -146,10 +151,13 @@ class PullDown(c: Context, private val ui: Ui) : FrameLayout(c) {
                 gesture++
                 pulling = false
                 possible = canPull()
+                began = android.os.SystemClock.uptimeMillis()
+                log("down possible=$possible")
             }
             MotionEvent.ACTION_POINTER_DOWN -> possible = false
             MotionEvent.ACTION_MOVE -> {
                 lastY = e.y
+                log("move edge=$edge")
                 // Scrolled first: coming back to the top isn't asking for a refresh.
                 if (e.y < fromY - slop) possible = false
                 if (possible && edge != null && e.y - fromY > slop && e.y - fromY > 2 * abs(e.x - fromX)) {
@@ -168,6 +176,7 @@ class PullDown(c: Context, private val ui: Ui) : FrameLayout(c) {
     @SuppressLint("ClickableViewAccessibility") // there's a Reload button for everyone who can't do this
     override fun onTouchEvent(e: MotionEvent): Boolean {
         if (!pulling) return false
+        if (e.actionMasked == MotionEvent.ACTION_UP) log("up pulled ready=$ready")
         when (e.actionMasked) {
             MotionEvent.ACTION_MOVE -> pull((e.y - (edge ?: e.y)) / 2)
             MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> drop(false)

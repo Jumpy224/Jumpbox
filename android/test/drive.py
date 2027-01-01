@@ -378,6 +378,24 @@ def scroll_to(label, tries=6):
     return False
 
 
+def measure():
+    width, height = map(int, re.findall(r"(\d+)x(\d+)", sh("wm size"))[-1])
+    for cold in (1, 1, 1, 1, 0, 0, 1, 1, 0, 0):
+        if cold:
+            sh("am force-stop " + PKG)
+            sh(f"monkey -p {PKG} 1")
+            time.sleep(6)
+        go(SITE + "/short")
+        time.sleep(1.5)
+        sh("logcat -c")
+        before = requests.count("/short")
+        sh(f"input swipe {width // 2} {int(height * .3)} {width // 2} {int(height * .75)} 500")
+        time.sleep(3)
+        lines = [l.split("JumpboxPull: ")[-1].strip() for l in sh("logcat -d -s JumpboxPull").splitlines() if "JumpboxPull: " in l]
+        moves = [l for l in lines if l.startswith("move")]
+        print(f"@@pull cold={cold} refreshed={requests.count('/short') - before} moves={len(moves)} " + " | ".join([l for l in lines if not l.startswith("move")][:9] + moves[-1:]))
+
+
 def gestures(old):
     """With tabs one, two and three, in that order, and three on screen."""
     width, height = map(int, re.findall(r"(\d+)x(\d+)", sh("wm size"))[-1])
@@ -493,6 +511,7 @@ def tools(old):
         tap("Menu")
         tap("New tab", wait=1)
         go(SITE + page)
+    measure()
     gestures(old)
     go(SITE + "/three")
     tap("Tabs", wait=1.5)
