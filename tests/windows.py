@@ -131,6 +131,17 @@ ids = itertools.count(1)
 
 
 def run(page, js):
+    """What the page answers. Asks again if it caught the page between two addresses."""
+    for left in (2, 1, 0):
+        try:
+            return ask(page, js)
+        except RuntimeError as e:
+            if not left or "execution context" not in str(e):
+                raise
+            time.sleep(1)
+
+
+def ask(page, js):
     w = websocket.create_connection(page["webSocketDebuggerUrl"], timeout=15, suppress_origin=True)
     try:
         n = next(ids)
