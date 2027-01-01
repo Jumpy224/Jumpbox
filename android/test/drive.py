@@ -39,7 +39,7 @@ TALL = "<div style='height:4000px;background:linear-gradient(#111,#777)'><h1 sty
 PULL = {
     "/short": "<h1>short</h1>",
     "/tall": TALL,
-    "/list": f"<div id=l style='position:fixed;inset:0;overflow:auto'>{TALL}</div><script>l.scrollTop=1500</script>",
+    "/list": f"<div id=l style='position:fixed;top:0;left:0;right:0;bottom:0;overflow:auto'>{TALL}</div><script>l.scrollTop=1500</script>",
     "/draw": "<div id=d style='height:100vh;background:#246'><h1>draw</h1></div><script>d.addEventListener('touchmove',e=>e.preventDefault(),{passive:false})</script>",
     "/no": "<style>html{overscroll-behavior:none}</style><h1>no</h1>",
 }

@@ -145,7 +145,7 @@ def bookmarks():
     app.start(FILES / "jumpbox", "jumpbox://settings")
     click("Privacy & data", "link")
     choose_file(bad)
-    check("says when it isn't a bookmark file", sees("isn't a bookmark file"))
+    check("says when it isn't a bookmark file", sees("isn't a bookmark file"), words()[-900:] + app.said())
     choose_file(good)
     check("imports", sees("Imported 3 bookmarks."))
     choose_file(good)

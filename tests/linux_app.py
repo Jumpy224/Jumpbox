@@ -4,6 +4,7 @@ accessibility tree, and clicks and typing from a real mouse and keyboard (xdotoo
 Every App has its own home folder and session bus, so it never touches yours. The accessibility
 library remembers the first bus it sees: use one App per process.
 """
+import base64
 import json
 import os
 import pathlib
@@ -37,7 +38,12 @@ def until(f, within=10, every=.25):
 
 
 def picture(name):
-    subprocess.run(["import", "-window", "root", str(WORK / f"{name}.png")], capture_output=True)
+    """Kept as a file, and small in the output for where that's all there is to go by."""
+    file = WORK / f"{name}.png"
+    subprocess.run(["import", "-window", "root", str(file)], capture_output=True)
+    if os.environ.get("CI"):
+        small = subprocess.run(["convert", str(file), "-resize", "900x", "-quality", "50", "jpg:-"], capture_output=True).stdout
+        print(f"@@shot {name} {base64.b64encode(small).decode()}", flush=True)
 
 
 def x(*args):
