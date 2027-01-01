@@ -378,24 +378,6 @@ def scroll_to(label, tries=6):
     return False
 
 
-def measure():
-    width, height = map(int, re.findall(r"(\d+)x(\d+)", sh("wm size"))[-1])
-    for cold in (1, 1, 1, 1, 0, 0, 1, 1, 0, 0):
-        if cold:
-            sh("am force-stop " + PKG)
-            sh(f"monkey -p {PKG} 1")
-            time.sleep(6)
-        go(SITE + "/short")
-        time.sleep(1.5)
-        sh("logcat -c")
-        before = requests.count("/short")
-        sh(f"input swipe {width // 2} {int(height * .3)} {width // 2} {int(height * .75)} 500")
-        time.sleep(3)
-        lines = [l.split("JumpboxPull: ")[-1].strip() for l in sh("logcat -d -s JumpboxPull").splitlines() if "JumpboxPull: " in l]
-        moves = [l for l in lines if l.startswith("move")]
-        print(f"@@pull cold={cold} refreshed={requests.count('/short') - before} moves={len(moves)} " + " | ".join([l for l in lines if not l.startswith("move")][:9] + moves[-1:]))
-
-
 def gestures(old):
     """With tabs one, two and three, in that order, and three on screen."""
     width, height = map(int, re.findall(r"(\d+)x(\d+)", sh("wm size"))[-1])
@@ -441,6 +423,34 @@ def gestures(old):
         until(lambda: requests.count(path) > before, 2.5)
         time.sleep(.5)
         return requests.count(path) - before
+
+    for n in range(12):
+        # What came before it when it failed: dragging, typing, and a new page.
+        if n % 3 != 2:
+            drag(far)
+            drag(-far)
+        if n % 3 != 1:
+            tap("Address bar", wait=1.5)
+            shot("typing")
+            box("Edit address")
+            sh("input keyevent ENTER")
+            time.sleep(2)
+            sees("three", True)
+        go(SITE + "/short")
+        time.sleep(1.5)
+        sh("logcat -c")
+        before, t = requests.count("/short"), time.time()
+        sh(f"input swipe {width // 2} {int(height * .3)} {width // 2} {int(height * .75)} 500")
+        took = time.time() - t
+        came = until(lambda: requests.count("/short") > before, 9)
+        late = time.time() - t
+        time.sleep(1)
+        lines = [l.split("JumpboxPull: ")[-1].strip() for l in sh("logcat -d -s JumpboxPull").splitlines() if "JumpboxPull: " in l]
+        print(f"@@pull n={n} refreshed={bool(came)} swipe={took:.1f}s request={late:.1f}s " + " | ".join(lines[:5] + lines[-3:]))
+        if not came:
+            shot(f"nopull{n}")
+            print("@@log " + " ~ ".join(sh("logcat -d -t 60").splitlines()[-60:])[:6000])
+        go(SITE + "/three")
 
     go(SITE + "/short")
     got = [pulls("/short") for _ in range(3)]
@@ -511,7 +521,6 @@ def tools(old):
         tap("Menu")
         tap("New tab", wait=1)
         go(SITE + page)
-    measure()
     gestures(old)
     go(SITE + "/three")
     tap("Tabs", wait=1.5)
