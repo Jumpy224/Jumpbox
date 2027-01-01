@@ -214,7 +214,7 @@
     }
     const q = bmFilter.toLowerCase();
     const items = (S.bookmarks || []).filter(b => !q || b.title.toLowerCase().includes(q) || b.url.toLowerCase().includes(q));
-    if (!items.length) { $('#content').innerHTML = `<div class="empty">${q ? 'No matches.' : 'No bookmarks yet.<br>Press Ctrl+D on any page.'}</div>`; return; }
+    if (!items.length) { $('#content').innerHTML = `<div class="empty">${q ? 'No matches.' : 'No bookmarks yet.<br>Press Ctrl+D on any page, or bring yours from another browser: Settings → Privacy &amp; data.'}</div>`; return; }
     const groups = {};
     items.forEach(b => (groups[b.folder || ''] = groups[b.folder || ''] || []).push(b));
     const names = Object.keys(groups).sort((a, b) => a === '' ? -1 : b === '' ? 1 : a.localeCompare(b));

@@ -32,4 +32,11 @@ object Core {
     /** [data] is recon::Data as JSON without the page, [page] what the script returned. */
     @JvmStatic external fun reconView(data: String, page: String): String
     @JvmStatic external fun reconReport(data: String, page: String, now: String): String
+    /** What changed in each version, newest first, as JSON: see src/changelog.rs. */
+    @JvmStatic external fun changelog(): String
+    /** Is any of that new to someone who last used [before]? */
+    @JvmStatic external fun newsSince(before: String, now: String): Boolean
+    /** The bookmarks in a browser's HTML file, as JSON. "" when it isn't one. */
+    @JvmStatic external fun readBookmarks(file: ByteArray): String
+    @JvmStatic external fun writeBookmarks(list: String): String
 }

@@ -17,11 +17,12 @@ use std::collections::HashMap;
 use std::io::Read;
 use std::time::Duration;
 
-const MAX_MANIFEST: u64 = 64 * 1024;
-const MAX_PROGRAM: u64 = 200 * 1024 * 1024;
+pub const MAX_MANIFEST: u64 = 64 * 1024;
+pub const MAX_PROGRAM: u64 = 200 * 1024 * 1024;
 
 pub const REPO: &str = "https://github.com/Jumpy224/Jumpbox";
-const PLATFORM: &str = if cfg!(windows) {
+/// What this is called in the update files. (package.rs has another one, for the .deb.)
+pub const PLATFORM: &str = if cfg!(windows) {
     "windows-x86_64"
 } else if cfg!(target_os = "android") {
     "android"
@@ -40,6 +41,9 @@ const TEST_KEY: Option<&str> = option_env!("JUMPBOX_TEST_UPDATE_KEY");
 pub struct Manifest {
     pub version: String,
     files: HashMap<String, File>,
+    /// As they were downloaded, for package.rs to check again.
+    #[serde(skip)]
+    signed: (Vec<u8>, String),
 }
 
 #[derive(Deserialize, Clone, Debug, PartialEq)]
@@ -55,7 +59,7 @@ pub fn public_key() -> Option<PublicKey> {
 }
 
 /// "1.2.3" as numbers. Anything else is not a version we publish.
-fn parse_version(v: &str) -> Option<[u32; 3]> {
+pub fn parse_version(v: &str) -> Option<[u32; 3]> {
     let parts: Vec<&str> = v.split('.').collect();
     let ok = parts.len() == 3 && parts.iter().all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
     if !ok {
@@ -65,19 +69,20 @@ fn parse_version(v: &str) -> Option<[u32; 3]> {
 }
 
 /// Check the signature first, then read. Returns None if the release isn't newer than `current`.
-fn read_manifest(json: &[u8], sig: &str, key: &PublicKey, current: &str) -> Result<Option<Manifest>, String> {
-    let sig = Signature::decode(sig).map_err(|_| "the update's signature is unreadable")?;
-    key.verify(json, &sig, false).map_err(|_| "the update isn't signed by the Jumpbox release key")?;
-    let m: Manifest = serde_json::from_slice(json).map_err(|_| "the update information is unreadable")?;
+pub fn read_manifest(json: &[u8], sig: &str, key: &PublicKey, current: &str, platform: &str) -> Result<Option<Manifest>, String> {
+    let signature = Signature::decode(sig).map_err(|_| "the update's signature is unreadable")?;
+    key.verify(json, &signature, false).map_err(|_| "the update isn't signed by the Jumpbox release key")?;
+    let mut m: Manifest = serde_json::from_slice(json).map_err(|_| "the update information is unreadable")?;
     let new = parse_version(&m.version).ok_or("the update has an invalid version number")?;
     if parse_version(current).is_none_or(|cur| new <= cur) {
         return Ok(None);
     }
-    let f = m.files.get(PLATFORM).ok_or("the update has no build for this system")?;
+    let f = m.files.get(platform).ok_or("the update has no build for this system")?;
     let plain = !f.name.is_empty() && f.name.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b));
     if !plain || f.name.starts_with('.') || f.size == 0 || f.size > MAX_PROGRAM || f.sha256.len() != 64 {
         return Err("the update information is invalid".into());
     }
+    m.signed = (json.to_vec(), sig.to_string());
     Ok(Some(m))
 }
 
@@ -106,13 +111,13 @@ fn fetch(url: &str, limit: u64, timeout: Duration) -> Result<Vec<u8>, String> {
 }
 
 /// Is there something newer than `current`?
-pub fn check(current: &str) -> Result<Option<Manifest>, String> {
+pub fn check(current: &str, platform: &str) -> Result<Option<Manifest>, String> {
     let key = public_key().ok_or("updates aren't set up in this build")?;
     let base = TEST_SERVER.map_or(format!("{REPO}/releases/latest/download"), str::to_string);
     let t = Duration::from_secs(60);
     let json = fetch(&format!("{base}/{MANIFEST}"), MAX_MANIFEST, t)?;
     let sig = fetch(&format!("{base}/{MANIFEST}.minisig"), MAX_MANIFEST, t)?;
-    read_manifest(&json, &String::from_utf8_lossy(&sig), &key, current)
+    read_manifest(&json, &String::from_utf8_lossy(&sig), &key, current, platform)
 }
 
 fn matches(data: &[u8], f: &File) -> bool {
@@ -120,9 +125,22 @@ fn matches(data: &[u8], f: &File) -> bool {
     data.len() as u64 == f.size && hash.eq_ignore_ascii_case(&f.sha256)
 }
 
+impl Manifest {
+    pub fn json(&self) -> &[u8] {
+        &self.signed.0
+    }
+    pub fn sig(&self) -> &str {
+        &self.signed.1
+    }
+    /// Is this the file that was signed for?
+    pub fn matches(&self, data: &[u8], platform: &str) -> bool {
+        self.files.get(platform).is_some_and(|f| matches(data, f))
+    }
+}
+
 /// Fetch this platform's program. Nothing is returned unless it's the one that was signed for.
-pub fn download(m: &Manifest) -> Result<Vec<u8>, String> {
-    let f = m.files.get(PLATFORM).ok_or("the update has no build for this system")?;
+pub fn download(m: &Manifest, platform: &str) -> Result<Vec<u8>, String> {
+    let f = m.files.get(platform).ok_or("the update has no build for this system")?;
     let base = TEST_SERVER.map_or(format!("{REPO}/releases/download/v{}", m.version), str::to_string);
     let data = fetch(&format!("{base}/{}", f.name), f.size, Duration::from_secs(1800))?;
     if !matches(&data, f) {
@@ -142,7 +160,7 @@ mod tests {
     const OTHER_SIG: &str = "untrusted comment: signature from minisign secret key\nRURZTDXNz1IaaM2cgwGCuTvto0NuKTxjAatB1seYn+WqoYIQzUJyrZB1lgATdP61eKW4+EFbOfk+rvpsXR22pvpJHsTRwAHiGQU=\ntrusted comment: test\naz+zOu9P2VHWt0q5ep+uu3f0CK823G2z8ALK2AnG9THr6jX6bChRedbkVXk1yysGAQq1L5qVxpJs8qu1YIsiAQ==";
 
     fn read(json: &str, sig: &str, current: &str) -> Result<Option<Manifest>, String> {
-        read_manifest(json.as_bytes(), sig, &PublicKey::from_base64(KEY).unwrap(), current)
+        read_manifest(json.as_bytes(), sig, &PublicKey::from_base64(KEY).unwrap(), current, PLATFORM)
     }
 
     #[test]
@@ -152,6 +170,8 @@ mod tests {
         assert!(matches(b"new program", &m.files[PLATFORM]));
         assert!(!matches(b"new_program", &m.files[PLATFORM]));
         assert!(!matches(b"new program ", &m.files[PLATFORM]));
+        assert!(m.matches(b"new program", PLATFORM) && !m.matches(b"new program", "toaster"));
+        assert_eq!((m.json(), m.sig()), (JSON.as_bytes(), SIG));
     }
 
     #[test]

@@ -369,6 +369,26 @@ def security():
     setting(https_only=False)
 
 
+def bookmarks():
+    """Import and export on the settings page, and what's new on the about page."""
+    file = f"""<!DOCTYPE NETSCAPE-Bookmark-file-1><DL><p><DT><H3 PERSONAL_TOOLBAR_FOLDER="true">Bar</H3><DL><p>
+<DT><A HREF="{SITE}/kept" ICON="data:,x">K\u00e9pt &amp; safe</A><DT><A HREF="http://jumpbox.settings/">Ours</A></DL><p></DL>"""
+    command("main:settings")
+    told = lambda: run(ui("settings"), "document.getElementById('bmmsg')?.textContent||''")
+    until(lambda: run(ui("settings"), "!!document.getElementById('bmfile')"))
+    run(ui("settings"), "{const t=new DataTransfer(),f=document.getElementById('bmfile');t.items.add(new File([%s],'b.html'));f.files=t.files;f.dispatchEvent(new Event('change',{bubbles:true}))}" % json.dumps(file))
+    check("bookmarks can be imported", until(lambda: told().startswith("Imported 1 bookmark.")), told())
+    check("and show up", until(lambda: "K\u00e9pt & safe" in chrome("document.body.innerText")))
+    run(ui("settings"), "document.getElementById('bmout').click()")
+    check("and exported", until(lambda: told().startswith("Saved as jumpbox-bookmarks")), told())
+    out = (pathlib.Path.home() / "Downloads" / told().split()[2]).read_text(encoding="utf-8")
+    check("without our own pages", f'<A HREF="{SITE}/kept"' in out and "K\u00e9pt &amp; safe" in out and "jumpbox.settings" not in out, out)
+    command("main:about")
+    until(lambda: run(ui("about"), "document.querySelectorAll('#news li').length"))
+    news = run(ui("about"), "document.getElementById('news').textContent")
+    check("what's new is about Windows", "Security levels: Basic" in news and "Tab groups, with names" not in news, news[:500])
+
+
 def closing():
     folder = DATA / "sessions"
     check("the session has its own folder", folder.is_dir() and any(folder.iterdir()))
@@ -395,7 +415,7 @@ def main():
         if failed:
             explain()
             sys.exit(1)
-        for part in (permissions, requests, recon, sessions, proxy, closing, everywhere, security):
+        for part in (permissions, requests, recon, sessions, proxy, closing, bookmarks, everywhere, security):
             print("--", part.__name__, flush=True)
             try:
                 part()

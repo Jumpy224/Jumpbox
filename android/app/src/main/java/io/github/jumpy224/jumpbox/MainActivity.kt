@@ -55,6 +55,7 @@ class MainActivity : Activity() {
     lateinit var proxy: Proxy
     val permissions = Permissions(this)
     val groups = Groups(this)
+    val bookmarkFiles = BookmarkFiles(this)
     private lateinit var screens: Screens
 
     val tabs = ArrayList<Tab>()
@@ -68,9 +69,12 @@ class MainActivity : Activity() {
     private lateinit var column: LinearLayout
     private lateinit var content: FrameLayout
     private lateinit var progressBar: ProgressBar
-    private lateinit var bar: LinearLayout
+    private lateinit var bar: SwipeRow
+    private lateinit var around: PullDown
     private lateinit var pill: LinearLayout
     private lateinit var address: TextView
+    /** The tab that's next to this one, while the bar is being dragged. */
+    private lateinit var beside: TextView
     private lateinit var edit: EditText
     private lateinit var security: ImageView
     private lateinit var shieldCount: TextView
@@ -89,6 +93,7 @@ class MainActivity : Activity() {
 
     override fun onCreate(state: Bundle?) {
         store = Store(this)
+        store.noteVersion()
         val light = when (store.theme) {
             "light" -> true
             "system" -> resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK != Configuration.UI_MODE_NIGHT_YES
@@ -172,12 +177,14 @@ class MainActivity : Activity() {
         }
 
         security = ui.icon(R.drawable.i_search, colors.muted)
-        address = ui.text("", 15).apply {
+        fun hostName() = ui.text("", 15).apply {
             // Keep the end in view: that's the part of a host name that says whose it is.
             ellipsize = TextUtils.TruncateAt.START
             isSingleLine = true
-            contentDescription = "Address bar"
+            gravity = Gravity.CENTER_VERTICAL
         }
+        address = hostName().apply { contentDescription = "Address bar" }
+        beside = hostName().apply { visibility = View.GONE }
         edit = EditText(this).apply {
             background = null
             setTextColor(colors.text)
@@ -197,7 +204,11 @@ class MainActivity : Activity() {
         pill = ui.row(security).apply {
             background = ui.press(ui.round(colors.surface, 22))
             setPadding(ui.dp(12), 0, ui.dp(12), 0)
-            addView(address, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = ui.dp(8) })
+            val names = FrameLayout(context).apply {
+                addView(address, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+                addView(beside, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            }
+            addView(names, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f).apply { marginStart = ui.dp(8) })
             addView(edit, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f).apply { marginStart = ui.dp(8) })
             setOnClickListener { startEditing() }
         }
@@ -226,7 +237,11 @@ class MainActivity : Activity() {
             setOnClickListener { openTabs() }
             setOnLongClickListener { addTab("", active?.private == true); true }
         }
-        bar = ui.row().apply {
+        bar = SwipeRow(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            canDrag = { !editing && !sliding && cover.visibility != View.VISIBLE }
+            onDrag = { dragTab(it) }
+            onDrop = { by, speed -> dropTab(by, speed) }
             setPadding(ui.dp(4), ui.dp(5), ui.dp(4), ui.dp(5))
             addView(shield, ui.lp(44, 44))
             addView(pill, LinearLayout.LayoutParams(0, ui.dp(42), 1f).apply { marginStart = ui.dp(2); marginEnd = ui.dp(2) })
@@ -256,13 +271,16 @@ class MainActivity : Activity() {
             visibility = View.GONE
         }
 
-        val page = FrameLayout(this).apply {
+        around = PullDown(this, ui).apply {
+            canPull = { active?.web?.let { content.getChildAt(0) === it && !editing && !it.canScrollVertically(-1) } == true }
+            onRefresh = { active?.let { reload(it) } }
             addView(content, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             addView(suggestionBox, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             addView(progressBar, FrameLayout.LayoutParams(MATCH_PARENT, ui.dp(3), Gravity.BOTTOM))
+            addBadge()
         }
         column = ui.column().apply {
-            addView(page, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+            addView(around, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
             addView(findBar)
             addView(bar)
         }
@@ -438,6 +456,15 @@ class MainActivity : Activity() {
         snapshot { b -> if (b != null && tab === active) tab.thumb = b }
     }
 
+    fun reload(tab: Tab) {
+        if (tab.error != null || tab.web == null) load(tab, tab.url) else tab.web?.reload()
+    }
+
+    /** From a page that's being pulled down at its top. */
+    fun pulled(page: WebView) {
+        if (active?.web === page) around.pageIsAtTop()
+    }
+
     /** Reload without reusing scripts and pictures already in memory: those skip the ad blocker. */
     fun reloadFresh(tab: Tab) {
         val w = tab.web ?: return
@@ -470,7 +497,7 @@ class MainActivity : Activity() {
         val tint = if (tab.private) colors.private else colors.text
         tabCount.setTextColor(tint)
         tabCount.background = ui.round(Color.TRANSPARENT, 6, tint)
-        address.text = if (tab.isHome) "Search or enter address" else tab.host.ifEmpty { tab.url }
+        address.text = nameOf(tab)
         address.setTextColor(if (tab.isHome) colors.muted else colors.text)
         val secure = tab.url.startsWith("https:") && tab.error == null && !web.isUnverified(tab.host)
         val (icon, color) = when {
@@ -489,6 +516,54 @@ class MainActivity : Activity() {
         }
         refreshShield(tab)
         progress(tab)
+    }
+
+    private fun nameOf(tab: Tab) = if (tab.isHome) "Search or enter address" else tab.host.ifEmpty { tab.url }
+
+    // ---------------------------------------------------------------- dragging the bar to change tabs
+
+    /** Going to the next tab, or back to where it was. */
+    private var sliding = false
+
+    /** The tab on that side, in the order of the tab list. Private and normal tabs stay apart. */
+    private fun neighbour(side: Int): Tab? {
+        val tab = active ?: return null
+        val row = tabs.filter { it.private == tab.private }
+        return row.getOrNull(row.indexOf(tab) + side)
+    }
+
+    /** Dragging left brings in the tab on the right. */
+    private var side = 1
+
+    private fun dragTab(by: Float) {
+        side = if (by < 0) 1 else -1
+        val next = neighbour(side)
+        val width = address.width.toFloat()
+        // Nothing there: it gives a little, so it's clear that the gesture works.
+        address.translationX = if (next == null) by / 5 else by.coerceIn(-width, width)
+        beside.visibility = if (next == null) View.GONE else View.VISIBLE
+        if (next != null) {
+            beside.text = nameOf(next)
+            beside.setTextColor(if (next.isHome) colors.muted else colors.text)
+            beside.translationX = address.translationX + side * width
+        }
+    }
+
+    private fun dropTab(by: Float, speed: Float) {
+        val next = neighbour(side)
+        val width = address.width.toFloat()
+        val flung = Math.abs(speed) > ui.dp(500) && (speed < 0) == (by < 0)
+        val go = next != null && by != 0f && (Math.abs(by) > width / 3 || flung)
+        val to = if (go) -side * width else 0f
+        sliding = true
+        beside.animate().translationX(to + side * width).setDuration(130).start()
+        address.animate().translationX(to).setDuration(130).withEndAction {
+            sliding = false
+            address.translationX = 0f
+            beside.visibility = View.GONE
+            // It may have been closed in the meantime.
+            if (go && next != null && next in tabs) show(next)
+        }.start()
     }
 
     // ---------------------------------------------------------------- address bar
@@ -684,6 +759,7 @@ class MainActivity : Activity() {
 
     @Deprecated("Fine without AndroidX")
     override fun onActivityResult(request: Int, result: Int, data: Intent?) {
+        if (bookmarkFiles.result(request, result, data)) return
         if (request == PICK_FILE) {
             val many = data?.clipData
             val uris = when {

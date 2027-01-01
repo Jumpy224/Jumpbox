@@ -92,7 +92,7 @@ class Web(private val app: MainActivity) {
     }
 
     fun create(tab: Tab): WebView? {
-        val web = WebView(app)
+        val web = PageView(app) { app.pulled(it) }
         if (tab.private) {
             // Without its own profile a "private" tab would share the normal tabs' logins.
             if (!canBePrivate) { web.destroy(); return null }

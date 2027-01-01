@@ -26,6 +26,7 @@ import android.widget.LinearLayout
 import android.widget.ListView
 import android.widget.ScrollView
 import android.widget.Toast
+import org.json.JSONArray
 
 /** Everything that isn't a web page: start page, menu, tab list, bookmarks, history, settings. */
 class Screens(private val app: MainActivity) {
@@ -56,6 +57,12 @@ class Screens(private val app: MainActivity) {
         app.updates.describe()?.takeIf { app.updates.state != Updates.State.CHECKING }?.let { (title, sub) ->
             body.addView(ui.item(ui.drawable(R.drawable.i_download, p.accent), title) { app.updates.tap() }.apply {
                 if (sub.isNotEmpty()) (getChildAt(1) as LinearLayout).addView(ui.text(sub, 12.5, p.muted, lines = 0))
+                background = ui.press(ui.round(p.surface, 14))
+            }, ui.lp(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = ui.dp(8); bottomMargin = ui.dp(8) })
+        }
+        if (store.news) {
+            val no = ui.iconButton(R.drawable.i_close, "Hide what's new", p.muted) { store.news = false; app.active?.let { app.changed(it) } }
+            body.addView(ui.item(ui.drawable(R.drawable.i_star, p.accent), "Jumpbox was updated", "See what's new", ui.row().apply { addView(no, ui.lp(40, 40)) }) { whatsNew() }.apply {
                 background = ui.press(ui.round(p.surface, 14))
             }, ui.lp(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = ui.dp(8); bottomMargin = ui.dp(8) })
         }
@@ -123,7 +130,7 @@ class Screens(private val app: MainActivity) {
             tool(R.drawable.i_back, "Back", tab.web?.canGoBack() == true) { tab.web?.goBack() }
             tool(R.drawable.i_forward, "Forward", tab.web?.canGoForward() == true) { tab.web?.goForward() }
             if (tab.progress < 100) tool(R.drawable.i_close, "Stop", true) { tab.web?.stopLoading() }
-            else tool(R.drawable.i_reload, "Reload", page) { if (tab.error != null || tab.web == null) app.load(tab, tab.url) else tab.web?.reload() }
+            else tool(R.drawable.i_reload, "Reload", page) { app.reload(tab) }
             tool(if (marked) R.drawable.i_star_on else R.drawable.i_star, if (marked) "Remove bookmark" else "Add bookmark", page, if (marked) p.accent else p.text) {
                 val on = store.toggleBookmark(tab.url, tab.label())
                 Toast.makeText(app, if (on) "Bookmarked" else "Bookmark removed", Toast.LENGTH_SHORT).show()
@@ -432,7 +439,7 @@ class Screens(private val app: MainActivity) {
     }
 
     private fun bookmarks() = entries("Bookmarks", { store.bookmarks.toList() }, { it.url.removePrefix("https://") },
-        "No bookmarks yet. Add one with the star in the menu.", { store.toggleBookmark(it.url, "") })
+        "No bookmarks yet. Add one with the star in the menu, or bring yours from a computer: Settings, Import bookmarks.", { store.toggleBookmark(it.url, "") })
 
     private fun history() = entries("History", { store.history.toList() }, { "${ago(it.time)} · ${it.url.removePrefix("https://")}" },
         "Pages you visit show up here.", { store.forget(it) },
@@ -585,6 +592,24 @@ class Screens(private val app: MainActivity) {
             }.show()
     }
 
+    private fun whatsNew() {
+        store.news = false
+        val body = ui.column().apply { setPadding(0, 0, 0, ui.dp(24)) }
+        val all = JSONArray(Core.changelog())
+        for (i in 0 until all.length()) {
+            val r = all.getJSONObject(i)
+            body.addView(ui.text(r.getString("version"), 17, p.text, true).apply { setPadding(ui.dp(18), ui.dp(18), ui.dp(18), 0) })
+            body.addView(ui.text(r.getString("date"), 12.5, p.muted).apply { setPadding(ui.dp(18), 0, ui.dp(18), ui.dp(4)) })
+            val changes = r.getJSONArray("changes")
+            for (n in 0 until changes.length()) body.addView(ui.row(ui.text("•", 15, p.accent)).apply {
+                gravity = Gravity.TOP
+                setPadding(ui.dp(18), ui.dp(5), ui.dp(18), ui.dp(5))
+                addView(ui.text(changes.getString(n), 15, lines = 0).apply { setLineSpacing(0f, 1.15f) }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = ui.dp(10) })
+            })
+        }
+        app.openOverlay(screen("What's new", ScrollView(app).apply { addView(body) }))
+    }
+
     private fun settings() {
         val body = ui.column().apply { setPadding(0, 0, 0, ui.dp(24)) }
         fun choice(title: String, options: List<Pair<String, String>>, now: () -> String, set: (String) -> Unit) =
@@ -622,6 +647,10 @@ class Screens(private val app: MainActivity) {
             })
         }
 
+        body.addView(ui.heading("BOOKMARKS"))
+        body.addView(ui.item(null, "Import bookmarks", "From the HTML file a browser on a computer exports") { app.bookmarkFiles.import() })
+        if (store.bookmarks.isNotEmpty()) body.addView(ui.item(null, "Export bookmarks", "To a file that other browsers can import") { app.bookmarkFiles.export() })
+
         body.addView(ui.heading("PRIVACY"))
         body.addView(ui.toggle("Third-party cookies", "Some embedded sign-ins and comments need them. Always off in private tabs.", store.thirdPartyCookies) { on ->
             store.thirdPartyCookies = on
@@ -645,6 +674,7 @@ class Screens(private val app: MainActivity) {
 
         body.addView(ui.heading("ABOUT"))
         body.addView(ui.note("Jumpbox ${BuildConfig.VERSION_NAME} for Android\nPages are drawn by Android System WebView ${WebView.getCurrentWebViewPackage()?.versionName.orEmpty()}."))
+        body.addView(ui.item(null, "What's new", "What changed in each version") { whatsNew() })
         if (app.updates.supported) {
             body.addView(ui.toggle("Check for updates", "Every 12 hours. Nothing is installed until you tap it.", store.updateCheck) { store.updateCheck = it })
             updateRow = ui.column().also { body.addView(it) }

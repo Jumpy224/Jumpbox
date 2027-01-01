@@ -239,7 +239,8 @@ mod imp {
              Categories=Network;WebBrowser;\n\
              MimeType={};\n\
              StartupWMClass=jumpbox\n",
-            exec_quote(&exe.to_string_lossy()),
+            // What Linux adds to the name of a running program that has been updated.
+            exec_quote(exe.to_string_lossy().trim_end_matches(" (deleted)")),
             MIME.join(";")
         );
         std::fs::write(desktop_path(), entry)?;
@@ -253,7 +254,10 @@ mod imp {
     }
 
     pub fn make_default() -> Result<String, String> {
-        register().map_err(|e| format!("Couldn't write {DESKTOP}: {e}"))?;
+        // The .deb brought its own, which also goes when the package does. One left by an earlier
+        // install in the home folder comes before it, though, so that has to point here.
+        let ours = crate::package::installed() && !desktop_path().exists();
+        if ours { Ok(()) } else { register() }.map_err(|e| format!("Couldn't write {DESKTOP}: {e}"))?;
         let mut errors = Vec::new();
         if let Err(e) = run("xdg-settings", &["set", "default-web-browser", DESKTOP]) {
             errors.push(e);

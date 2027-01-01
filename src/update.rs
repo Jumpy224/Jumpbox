@@ -41,8 +41,26 @@ pub fn supported() -> bool {
     release::public_key().is_some() && cfg!(target_arch = "x86_64")
 }
 
+#[cfg(target_os = "linux")]
+fn packaged() -> bool {
+    crate::package::installed()
+}
+
+/// Which of a release's files is ours.
+fn platform() -> &'static str {
+    #[cfg(target_os = "linux")]
+    if packaged() {
+        return crate::package::PLATFORM;
+    }
+    release::PLATFORM
+}
+
 fn install(m: &Manifest, program: &Path) -> Result<(), String> {
-    let data = release::download(m)?;
+    #[cfg(target_os = "linux")]
+    if packaged() {
+        return crate::package::install(m);
+    }
+    let data = release::download(m, platform())?;
     replace(program, &data).map_err(|e| match e.kind() {
         std::io::ErrorKind::PermissionDenied => {
             "Jumpbox can't write to the folder it's installed in. Install the update by hand from the releases page.".into()
@@ -108,6 +126,19 @@ impl App {
         });
     }
 
+    /// Is this the first start of a new version? Called before the first check for updates.
+    pub fn note_version(&mut self) {
+        let s = &mut self.store.stats;
+        if s.last_version == crate::VERSION {
+            return;
+        }
+        // 0.8.0 and older didn't keep their version, but they did leave these.
+        let used = !s.last_version.is_empty() || s.last_update_check > 0 || s.total_blocked > 0;
+        self.news = used && crate::changelog::news_since(&s.last_version, crate::VERSION);
+        s.last_version = crate::VERSION.into();
+        self.store.touch(Part::Stats);
+    }
+
     /// Automatic check, if it's due.
     pub fn maybe_check_updates(&mut self) {
         let due = now_secs().saturating_sub(self.store.stats.last_update_check) >= EVERY;
@@ -123,7 +154,7 @@ impl App {
         self.store.stats.last_update_check = now_secs();
         self.store.touch(Part::Stats);
         self.set_update(State::Checking);
-        self.update_event(move || Event::Checked { result: release::check(crate::VERSION), asked });
+        self.update_event(move || Event::Checked { result: release::check(crate::VERSION, platform()), asked });
     }
 
     /// The toolbar / settings button: install, or restart into what was installed.
@@ -157,6 +188,8 @@ impl App {
                 if asked { State::Failed(e, None) } else { State::Idle }
             }
             Event::Installed { result: Ok(()), manifest } => State::Ready(manifest.version),
+            #[cfg(target_os = "linux")]
+            Event::Installed { result: Err(e), manifest } if e == crate::package::CANCELLED => State::Available(manifest),
             Event::Installed { result: Err(e), manifest } => {
                 eprintln!("jumpbox: update: {e}");
                 State::Failed(e, Some(manifest))

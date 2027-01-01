@@ -9,3 +9,4 @@
 
 *.p12
 github-secret.txt
+__pycache__/

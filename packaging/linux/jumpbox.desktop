@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Jumpbox
+GenericName=Web Browser
+Comment=Lightweight Rust browser with a built-in ad blocker
+Exec=jumpbox %U
+Icon=jumpbox
+Terminal=false
+Categories=Network;WebBrowser;
+MimeType=text/html;application/xhtml+xml;x-scheme-handler/http;x-scheme-handler/https;
+StartupWMClass=jumpbox

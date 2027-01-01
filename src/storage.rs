@@ -3,7 +3,9 @@
 //!   Windows: %APPDATA%\Jumpbox\      Linux: ~/.local/share/Jumpbox/
 //! (an older `Ferrite` profile folder is moved over automatically)
 
+use crate::bookmark_file::{self, Mark};
 use serde::{Deserialize, Serialize};
+use std::collections::HashSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -286,6 +288,22 @@ pub struct Bookmarks {
 }
 
 impl Bookmarks {
+    /// Add what isn't there yet. Returns how many that was.
+    pub fn import(&mut self, marks: Vec<Mark>) -> usize {
+        let have: HashSet<String> = self.items.iter().map(|b| b.url.clone()).collect();
+        let before = self.items.len();
+        for m in marks.into_iter().filter(|m| !have.contains(&m.url) && crate::pages::is_web(&m.url)) {
+            self.add(&m.title, &m.url, &m.folder);
+            if let (Some(b), true) = (self.items.last_mut(), m.added > 0) {
+                b.added = m.added;
+            }
+        }
+        self.items.len() - before
+    }
+    pub fn export(&self) -> String {
+        let mark = |b: &Bookmark| Mark { title: b.title.clone(), url: b.url.clone(), folder: b.folder.clone(), added: b.added };
+        bookmark_file::write(&self.items.iter().map(mark).collect::<Vec<_>>())
+    }
     pub fn find_url(&self, url: &str) -> Option<&Bookmark> {
         self.items.iter().find(|b| b.url == url)
     }
@@ -417,6 +435,8 @@ pub struct Stats {
     pub total_blocked: u64,
     /// When we last looked for a new version (Unix time).
     pub last_update_check: u64,
+    /// The version that ran last, to tell what's new after an update.
+    pub last_version: String,
 }
 
 pub struct Store {

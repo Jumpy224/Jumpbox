@@ -51,6 +51,9 @@ class Store(context: Context) {
     var lastUpdateCheck: Long
         get() = prefs.getLong("last_update_check", 0)
         set(v) = prefs.edit().putLong("last_update_check", v).apply()
+    private var lastVersion by Text("last_version", "")
+    /** Updated, and what changed hasn't been looked at yet. */
+    var news by Flag("news", false)
     var blockedTotal: Long
         get() = prefs.getLong("blocked_total", 0)
         set(v) = prefs.edit().putLong("blocked_total", v).apply()
@@ -63,6 +66,16 @@ class Store(context: Context) {
     private inner class Flag(val key: String, val default: Boolean) {
         operator fun getValue(o: Any?, p: kotlin.reflect.KProperty<*>): Boolean = prefs.getBoolean(key, default)
         operator fun setValue(o: Any?, p: kotlin.reflect.KProperty<*>, v: Boolean) = prefs.edit().putBoolean(key, v).apply()
+    }
+
+    /** Once at each start. */
+    fun noteVersion() {
+        val before = lastVersion
+        if (before == BuildConfig.VERSION_NAME) return
+        // 0.8.0 and older didn't keep their version, but they did leave these.
+        val used = before.isNotEmpty() || lastUpdateCheck > 0 || blockedTotal > 0
+        news = used && Core.newsSince(before, BuildConfig.VERSION_NAME)
+        lastVersion = BuildConfig.VERSION_NAME
     }
 
     fun visit(url: String, title: String) {
@@ -98,6 +111,15 @@ class Store(context: Context) {
         if (!had) bookmarks.add(Entry(url, title, System.currentTimeMillis()))
         save("bookmarks.json", bookmarks)
         return !had
+    }
+
+    /** Adds what isn't there yet. Returns how many that was. */
+    fun addBookmarks(list: List<Entry>): Int {
+        val have = bookmarks.mapTo(HashSet()) { it.url }
+        val new = list.filter { have.add(it.url) }
+        bookmarks.addAll(new)
+        if (new.isNotEmpty()) save("bookmarks.json", bookmarks)
+        return new.size
     }
 
     fun saveTabs(tabs: List<Entry>, active: Int, groups: JSONArray) {

@@ -3,6 +3,10 @@
 
 #![allow(dead_code)] // shared files carry a few desktop-only functions
 
+#[path = "../../../src/bookmark_file.rs"]
+pub mod bookmark_file;
+#[path = "../../../src/changelog.rs"]
+pub mod changelog;
 #[path = "../../../src/recon.rs"]
 pub mod recon;
 #[path = "../../../src/release.rs"]
@@ -17,7 +21,7 @@ mod storage {
     pub use crate::shared::{now_secs, FilterList};
 }
 
-use jni::objects::{JClass, JString};
+use jni::objects::{JByteArray, JClass, JString};
 use jni::sys::{jboolean, jint, jlong, jstring};
 use jni::JNIEnv;
 use shield::Shield;
@@ -221,13 +225,41 @@ export!(Java_io_github_jumpy224_jumpbox_Core_reconReport(env, data: JString<'l>,
     give(&env, &v)
 });
 
+export!(Java_io_github_jumpy224_jumpbox_Core_changelog(env) -> jstring {
+    let _ = &mut env;
+    give(&env, &serde_json::to_string(&changelog::releases()).unwrap_or_default())
+});
+
+export!(Java_io_github_jumpy224_jumpbox_Core_newsSince(env, before: JString<'l>, now: JString<'l>) -> jboolean {
+    changelog::news_since(&text(&mut env, &before), &text(&mut env, &now)) as jboolean
+});
+
+// A file someone picked: anything at all can be in it.
+export!(Java_io_github_jumpy224_jumpbox_Core_readBookmarks(env, file: JByteArray<'l>) -> jstring {
+    let _ = &mut env;
+    let file = env.convert_byte_array(&file).unwrap_or_default();
+    give(&env, &read_bookmarks(&file))
+});
+
+export!(Java_io_github_jumpy224_jumpbox_Core_writeBookmarks(env, list: JString<'l>) -> jstring {
+    let list = text(&mut env, &list);
+    let marks: Vec<bookmark_file::Mark> = serde_json::from_str(&list).unwrap_or_default();
+    give(&env, &bookmark_file::write(&marks))
+});
+
+/// "" when it isn't a bookmark file.
+fn read_bookmarks(file: &[u8]) -> String {
+    let marks = catch_unwind(|| bookmark_file::read(&String::from_utf8_lossy(file))).unwrap_or_default();
+    marks.and_then(|m| serde_json::to_string(&m).ok()).unwrap_or_default()
+}
+
 /// The update that passed its checks. Kept here so the app can only ever download that one.
 static UPDATE: Mutex<Option<release::Manifest>> = Mutex::new(None);
 
 // "+1.2.3" when there's an update, "" when there isn't, otherwise what went wrong. Slow.
 export!(Java_io_github_jumpy224_jumpbox_Core_checkUpdate(env, current: JString<'l>) -> jstring {
     let current = text(&mut env, &current);
-    let found = catch_unwind(|| release::check(&current)).unwrap_or(Err("the check failed".into()));
+    let found = catch_unwind(|| release::check(&current, release::PLATFORM)).unwrap_or(Err("the check failed".into()));
     let say = match &found {
         Ok(Some(m)) => format!("+{}", m.version),
         Ok(None) => String::new(),
@@ -242,7 +274,7 @@ export!(Java_io_github_jumpy224_jumpbox_Core_downloadUpdate(env, path: JString<'
     let path = text(&mut env, &path);
     let m = UPDATE.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let done = m.ok_or("there's no update to download".to_string()).and_then(|m| {
-        catch_unwind(|| release::download(&m)).unwrap_or(Err("the download failed".into()))
+        catch_unwind(|| release::download(&m, release::PLATFORM)).unwrap_or(Err("the download failed".into()))
     });
     let say = done.and_then(|data| std::fs::write(&path, data).map_err(|e| format!("couldn't save the update ({e})"))).err();
     give(&env, &say.unwrap_or_default())
@@ -292,6 +324,16 @@ mod tests {
             assert!(titles.contains(&t), "{t}: {titles:?}");
         }
         assert_eq!(recon_data(data, r#"{"libraries":["jQuery 1"]}"#).page.libraries.len(), 1);
+    }
+
+    #[test]
+    fn bookmarks_as_json() {
+        assert_eq!(read_bookmarks(b"\xff\xfe nonsense"), "");
+        assert_eq!(read_bookmarks(b"<!DOCTYPE NETSCAPE-Bookmark-file-1>"), "[]");
+        let out = read_bookmarks("\u{feff}<!DOCTYPE NETSCAPE-Bookmark-file-1><DL><DT><A HREF=\"https://a.example/\">\u{1f600} a</A></DL>".as_bytes());
+        assert_eq!(out, "[{\"title\":\"\u{1f600} a\",\"url\":\"https://a.example/\",\"folder\":\"\",\"added\":0}]");
+        let marks: Vec<bookmark_file::Mark> = serde_json::from_str(&out).unwrap();
+        assert!(bookmark_file::write(&marks).contains("<A HREF=\"https://a.example/\" ADD_DATE=\"0\">\u{1f600} a</A>"));
     }
 
     #[test]

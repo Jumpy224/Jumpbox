@@ -54,11 +54,14 @@ jobs:
       - name: Raise the version
         id: version
         env:
+          WHAT: ${{ inputs.what }}
           SIZE: ${{ inputs.size }}
           REHEARSE: ${{ inputs.rehearse }}
         run: |
           version=$(python3 tools/next_version.py "$SIZE")
           echo "Version $version"
+          python3 tools/changelog.py release "$version" "$WHAT"
+          python3 tools/changelog.py notes "$version" "$WHAT"
           if [ "$REHEARSE" = true ]; then
             git checkout -q -- .
           elif ! git diff --quiet; then

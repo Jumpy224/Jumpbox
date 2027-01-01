@@ -33,6 +33,7 @@ soup3 = "0.5"
 javascriptcore-rs = "1.1"
 adblock = { version = "0.13", default-features = false, features = ["content-blocking"] }
 webkit2gtk = { version = "=2.0.2", features = ["v2_40"] }
+libc = "0.2"
 
 [build-dependencies]
 embed-resource = "3"

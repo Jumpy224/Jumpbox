@@ -15,6 +15,8 @@
 
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod bookmark_file;
+mod changelog;
 mod defaultbrowser;
 #[cfg(any(windows, test))]
 mod der;
@@ -37,6 +39,8 @@ mod update;
 mod lin;
 #[cfg(target_os = "linux")]
 mod netfilter;
+#[cfg(target_os = "linux")]
+mod package;
 #[cfg(windows)]
 mod win;
 
@@ -199,6 +203,8 @@ struct App {
     last_sidebar_state: String,
     recon: recon_panel::Recon,
     update: update::State,
+    /// Just updated: offer to show what changed, until it's looked at or Jumpbox closes.
+    news: bool,
     /// This program's path, taken at startup (it changes meaning once we've been replaced).
     program: Option<PathBuf>,
     /// Start again after quitting.
@@ -1272,6 +1278,34 @@ impl App {
         self.sidebar_dirty = true;
     }
 
+    /// Returns what to tell the user.
+    fn import_bookmarks(&mut self, file: &str) -> String {
+        let Some(marks) = bookmark_file::read(file) else {
+            return "That isn't a bookmark file. In the other browser, export your bookmarks as an HTML file first.".into();
+        };
+        let all = marks.len();
+        let new = self.store.bookmarks.import(marks);
+        self.store.touch(Part::Bookmarks);
+        self.chrome_dirty = true;
+        self.sidebar_dirty = true;
+        match (new, all - new) {
+            (0, 0) => "There are no websites in that file.".into(),
+            (0, _) => "You already have all of those.".into(),
+            (n, 0) => format!("Imported {n} bookmark{}.", if n == 1 { "" } else { "s" }),
+            (n, had) => format!("Imported {n} bookmark{}. You already had the other {had}.", if n == 1 { "" } else { "s" }),
+        }
+    }
+
+    fn export_bookmarks(&self) -> String {
+        let dir = self.store.download_dir();
+        let path = unique_path(&dir, "jumpbox-bookmarks.html");
+        let saved = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, self.store.bookmarks.export()));
+        match saved {
+            Ok(()) => format!("Saved as {} in your downloads folder.", path.file_name().unwrap_or_default().to_string_lossy()),
+            Err(e) => format!("Couldn't save the file ({e})."),
+        }
+    }
+
     fn open_internal(&mut self, page: &str) {
         // Reuse an existing tab for settings / about.
         if let Some(i) = self.tabs.iter().position(|t| pages::page_of(&t.url).as_deref() == Some(page)) {
@@ -1338,6 +1372,7 @@ impl App {
             "session": t.map(|t| self.session_json(t)),
             "proxied": t.is_some_and(|t| self.proxied(t)),
             "update": self.update_json(),
+            "news": self.news,
             "proxy": { "show": self.settings().testing_tools, "on": self.settings().proxy_active(),
                        "url": self.settings().proxy_url, "all": self.settings().proxy_everywhere() },
             "compact": self.settings().compact_toolbar,
@@ -2288,6 +2323,7 @@ impl App {
             "mute_tab" => self.toggle_mute(u64_of(&m, "id")),
             "tab_menu" => self.tab_menu(u64_of(&m, "id"), f64_of(&m, "x"), f64_of(&m, "y")),
             "update" => return self.update_action(),
+            "news" => self.open_internal("about"),
             "proxy" => self.toggle_proxy(),
             "group_menu" => self.group_menu(u64_of(&m, "id"), f64_of(&m, "x"), f64_of(&m, "y")),
             "group_toggle" => self.toggle_group(u64_of(&m, "id")),
@@ -2600,6 +2636,10 @@ impl App {
                 }
             }
             "settings_get" => {
+                if self.news && pages::page_of(uri).as_deref() == Some("about") {
+                    self.news = false;
+                    self.chrome_dirty = true;
+                }
                 let (status, rules, updating, unsaved) = {
                     let sh = self.shield.borrow();
                     (sh.status.clone(), sh.rule_count, sh.updating, sh.unsaved_blocked)
@@ -2617,6 +2657,7 @@ impl App {
                     "dataDir": self.store.dir().to_string_lossy(),
                     "downloadDir": self.store.download_dir().to_string_lossy(),
                     "version": VERSION,
+                    "news": changelog::releases(),
                     "engine": if cfg!(windows) { "Microsoft Edge WebView2" } else { "WebKitGTK" },
                     "countsAll": cfg!(windows),
                     "hasWallpaperFile": storage::wallpaper_file().is_some(),
@@ -2651,6 +2692,14 @@ impl App {
                 });
             }
             "lists_update" => self.refresh_lists(true),
+            "bookmarks_import" => {
+                let text = self.import_bookmarks(str_of(&m, "file"));
+                self.reply_to_tab(tab, "onBookmarks", &json!(text));
+            }
+            "bookmarks_export" => {
+                let text = self.export_bookmarks();
+                self.reply_to_tab(tab, "onBookmarks", &json!(text));
+            }
             "clear" => {
                 let what = str_of(&m, "what").to_string();
                 self.clear_data(&what);
@@ -3084,6 +3133,11 @@ impl App {
 fn main() {
     #[cfg(target_os = "linux")]
     {
+        package::installed();
+        let args: Vec<String> = std::env::args().skip(1).collect();
+        if args.first().is_some_and(|a| a == package::FLAG) {
+            std::process::exit(package::install_as_root(&args[1..]));
+        }
         // WebKitGTK's DMA-BUF renderer misbehaves on some GPU drivers and VMs.
         if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
             std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
@@ -3220,6 +3274,7 @@ fn main() {
         last_sidebar_state: String::new(),
         recon: Default::default(),
         update: Default::default(),
+        news: false,
         program: program.clone(),
         restart: false,
         instance: None,
@@ -3335,6 +3390,7 @@ fn main() {
     app.layout();
     app.update_window_title();
     app.maybe_refresh_lists();
+    app.note_version();
     app.maybe_check_updates();
     std::thread::spawn(defaultbrowser::refresh_if_registered);
 

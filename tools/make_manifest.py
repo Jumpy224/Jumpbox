@@ -8,7 +8,7 @@ import json
 import pathlib
 import sys
 
-DESKTOP = {"linux-x86_64": "jumpbox-linux-x86_64", "windows-x86_64": "jumpbox-windows-x86_64.exe"}
+DESKTOP = {"linux-x86_64": "jumpbox-linux-x86_64", "linux-deb-x86_64": "jumpbox-linux-x86_64.deb", "windows-x86_64": "jumpbox-windows-x86_64.exe"}
 ANDROID = {"android": "jumpbox-android.apk"}
 WRITE = {
     "desktop": {"update-desktop.json": DESKTOP},

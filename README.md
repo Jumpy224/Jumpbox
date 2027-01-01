@@ -9,10 +9,20 @@ the OS (Microsoft Edge **WebView2** on Windows, **WebKitGTK** on Linux) through
 Everything around the page is Rust: tabs, toolbar, sidebar, ad blocking, session, bookmarks,
 history, downloads and settings. The Windows build is a ~5.5 MB `.exe`.
 
-## Run it (Windows)
+What changed in each version is in the [changelog](CHANGELOG.md).
 
-Download the Windows build and run `Jumpbox.exe`.
-Windows 10/11 already include the WebView2 runtime.
+## Get it
+
+Everything is on the [releases page](https://github.com/Jumpy224/Jumpbox/releases/latest).
+
+- **Windows 10 and 11:** unzip `jumpbox-windows-x86_64.zip` and run `Jumpbox.exe`. The WebView2 runtime
+  it needs comes with Windows.
+- **Kubuntu, Ubuntu 24.04, Linux Mint 22, Debian 13 or newer:** open `jumpbox-linux-x86_64.deb`, or run
+  `sudo apt install ./jumpbox-linux-x86_64.deb`. To remove it: `sudo apt remove jumpbox`.
+- **Linux without administrator rights:** unpack `jumpbox-linux-x86_64.tar.gz` and run `install.sh`.
+  If you had this one and change to the .deb, run `uninstall.sh` first, or your menu keeps opening
+  the old copy. Both keep your profile.
+- **Android 9 or newer:** open `jumpbox-android.apk` on your phone.
 
 ## Android (early)
 
@@ -22,14 +32,13 @@ the address rules with the desktop version (`android/core` compiles them from `s
 
 It has tabs, tab groups, private tabs with separate cookies, ad blocking, bookmarks, history,
 downloads, find in page, desktop sites, dark/light themes and signed self-updates, and can be your
-default browser. Websites ask before using the camera, microphone or location; Android gives apps no
+default browser. Drag the address bar sideways to change tabs, and pull a page down to refresh it.
+Websites ask before using the camera, microphone or location; Android gives apps no
 way to offer them notifications. Ads sent over websockets aren't blocked.
 
 The testing tools differ from the desktop's in two ways, because of what Android allows. The proxy
 is for every tab or none. And recon can't see a page's response headers, so it offers to request
 the page once more to check them.
-
-Install it from `jumpbox-android.apk` on the releases page.
 
 Building it needs the Android SDK and NDK:
 
@@ -115,6 +124,8 @@ GitHub builds it on every change and uses it in emulators (`android/test/drive.p
 **Everything else**
 - Address bar with search-or-URL detection and history/bookmark suggestions
 - Bookmarks bar (Ctrl+Shift+B), Ctrl+D to bookmark
+- Import bookmarks from the HTML file any browser exports, or export yours (Settings → Privacy & data)
+- What's new after an update: a button in the toolbar, and always on the About page
 - New tab page with clock, search and your top sites / bookmarks. **Customise** (bottom-right) to:
   - hide the shortcuts, clock or blocked counter, or remove single shortcuts (hover → ×)
   - set a wallpaper: built-in presets (Aurora, Dusk, Grid, Ocean), your own image (stored in the
@@ -134,6 +145,10 @@ check now). When there is one, a button appears in the toolbar. Nothing is insta
 click it, and it takes effect after a restart. The replaced version is kept next to the new one:
 run `rollback.sh` on Linux, or swap in `Jumpbox-previous.exe` on Windows.
 
+Installed from the .deb, Jumpbox belongs to the system, so the update asks for an administrator's
+password. What runs with that password checks the signature, version and hash again by itself before
+it hands the package to apt (`src/package.rs`).
+
 Each release has `update-desktop.json` and `update-android.json`, with the version, size and
 SHA-256 of the programs, signed with [minisign](https://jedisct1.github.io/minisign/). Jumpbox
 refuses anything that isn't signed by the key built into it, isn't newer than itself, or doesn't
@@ -144,6 +159,9 @@ To publish, go to Actions on GitHub, pick one and choose Run workflow:
 - **Release**: Linux, Windows and Android
 - **Release desktop**: Linux and Windows
 - **Release Android**: Android
+
+Write what changed for the people who use it under **Next** in `CHANGELOG.md` as you go. The release
+gives it the version and date, and puts it on the release page and in the app.
 
 They share one version number and raise it themselves, so a platform can skip numbers. Tick
 "Rehearsal" to build, test and sign everything without publishing it.
@@ -224,7 +242,8 @@ cargo build --release
 ./target/release/jumpbox
 ```
 
-Run the tests with `cargo test`.
+Run the tests with `cargo test`. `tests/linux.py` uses the real program the way a person does, and
+`packaging/linux/deb.sh` makes the .deb.
 
 ## Where data lives
 
@@ -251,6 +270,9 @@ src/
   permissions.rs  asking before a site uses the camera, location and so on (+ tests)
   der.rs       reads the certificate for recon on Windows (+ tests)
   update.rs    signed updates from GitHub releases (+ tests)
+  package.rs   the same for a Jumpbox from the .deb (+ tests)
+  changelog.rs what's new, from CHANGELOG.md (+ tests), shared with Android
+  bookmark_file.rs  the bookmark file browsers exchange (+ tests), shared with Android
   shared.rs    what the Android version shares (with shield.rs)
   release.rs   what counts as a genuine release (+ tests), shared with Android
   recon.rs     recon panel: analysis and report (+ tests)

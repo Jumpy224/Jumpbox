@@ -215,7 +215,7 @@ impl App {
             };
             add("main:update".into(), &label, "");
         }
-        add("main:about".into(), "About Jumpbox", "");
+        add("main:about".into(), "About Jumpbox and what's new", "");
         add("main:quit".into(), "Quit Jumpbox", "");
         v
     }

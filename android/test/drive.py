@@ -34,6 +34,17 @@ setTimeout(()=>fetch('/report?'+new URLSearchParams({page:location.pathname,ad:w
 dark:matchMedia('(prefers-color-scheme: dark)').matches,agent:navigator.userAgent,popup:!!window.opener,box:document.getElementById('box').offsetHeight})),500)</script>"""
 
 
+# Pages that want to be pulled down for different reasons.
+TALL = "<div style='height:4000px;background:linear-gradient(#111,#777)'><h1 style='color:#eee'>tall</h1></div>"
+PULL = {
+    "/short": "<h1>short</h1>",
+    "/tall": TALL,
+    "/list": f"<div id=l style='position:fixed;inset:0;overflow:auto'>{TALL}</div><script>l.scrollTop=1500</script>",
+    "/draw": "<div id=d style='height:100vh;background:#246'><h1>draw</h1></div><script>d.addEventListener('touchmove',e=>e.preventDefault(),{passive:false})</script>",
+    "/no": "<style>html{overscroll-behavior:none}</style><h1>no</h1>",
+}
+
+
 class Site(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         requests.append(self.path)
@@ -80,6 +91,8 @@ class Site(http.server.BaseHTTPRequestHandler):
 const say=r=>fetch('/report?page=/ask&said='+encodeURIComponent(r));say('open');
 c.onclick=()=>navigator.mediaDevices.getUserMedia({video:true}).then(()=>say('camera ok'),e=>say('camera '+e.name));
 g.onclick=()=>navigator.geolocation.getCurrentPosition(()=>say('place ok'),e=>say('place no '+e.code),{timeout:9000});</script>"""
+        elif url.path in PULL:
+            body = f"<title>at {url.path}</title><meta name=viewport content='width=device-width'><style>body{{margin:0}}</style>{PULL[url.path]}<script>fetch('/report?page={url.path}')</script>".encode()
         elif url.path == "/auth" and not self.headers.get("Authorization"):
             self.send_response(401)
             self.send_header("WWW-Authenticate", 'Basic realm="x"')
@@ -246,6 +259,11 @@ def last(path):
 def private():
     """In a private tab that has just opened /private1."""
     check("private tabs start without cookies", last("/private1") and "cookie" not in last("/private1"), str(last("/private1")))
+    bar = find("Address bar", True)
+    for by in (300, -300):
+        sh(f"input swipe {bar[0] - by} {bar[1]} {bar[0] + by} {bar[1]} 250")
+        time.sleep(1)
+    check("dragging the address bar doesn't leave private tabs", sees("private1", True))
     go(SITE + "/private2")
     check("and keep their own while open", "seen=1" in last("/private2").get("cookie", ""), str(last("/private2")))
     tap("Tabs", wait=2)
@@ -355,6 +373,101 @@ def scroll_to(label, tries=6):
     return False
 
 
+def gestures(old):
+    """With tabs one, two and three, in that order, and three on screen."""
+    width, height = map(int, re.findall(r"(\d+)x(\d+)", sh("wm size"))[-1])
+
+    def drag(by, ms=250):
+        x, y = find("Address bar", True) or (width // 2, height - 200)
+        sh(f"input swipe {x - by // 2} {y} {x + by // 2} {y} {ms}")
+        time.sleep(1.2)
+
+    far = width // 2
+    drag(far)
+    check("dragging the address bar right goes to the tab before", sees("two", True))
+    drag(-far)
+    check("and left to the one after", sees("three", True))
+    drag(-far)
+    check("at the end it stays", sees("three", True) and not visible("Edit address", True))
+    drag(far // 6, 600)
+    check("a small drag changes nothing", sees("three", True))
+    drag(far)
+    drag(far)
+    drag(far)
+    check("at the other end too", sees("one", True))
+    drag(-far)
+    drag(-far)
+    check("all the way back", sees("three", True))
+
+    def pulls(path, start=.3, end=.75, ms=500):
+        """Does this movement load the page again?"""
+        before = requests.count(path)
+        sh(f"input swipe {width // 2} {int(height * start)} {width // 2} {int(height * end)} {ms}")
+        until(lambda: requests.count(path) > before, 2.5)
+        time.sleep(.5)
+        return requests.count(path) - before
+
+    go(SITE + "/short")
+    got = pulls("/short")
+    shot("pulled")
+    check("pulling down refreshes, once", got == 1, str(got))
+    check("a little pull doesn't", pulls("/short", .3, .36) == 0)
+    go(SITE + "/tall")
+    check("a longer page too", pulls("/tall") == 1)
+    pulls("/tall", .8, .3)
+    check("but not from further down", pulls("/tall", .3, .5) == 0)
+    go(SITE + "/list")
+    check("a list inside a page scrolls instead", pulls("/list", .3, .5) == 0)
+    go(SITE + "/draw")
+    check("a page can keep the movement for itself", pulls("/draw") == 0)
+    go(SITE + "/no")
+    check("or say it doesn't want this", pulls("/no") == 0)
+
+
+def bookmark_files():
+    """Through Android's own file picker."""
+    page = """<!DOCTYPE NETSCAPE-Bookmark-file-1><TITLE>Bookmarks</TITLE><DL><p><DT><H3>Other</H3><DL><p>
+<DT><A HREF="http://10.0.2.2:8099/loose">Loose one</A></DL><p><DT><H3 PERSONAL_TOOLBAR_FOLDER="true">Bar</H3><DL><p>
+<DT><A HREF="http://10.0.2.2:8099/imported" ADD_DATE="1700000000">Imported &amp; kept</A><DT><A HREF="javascript:alert(1)">Script</A></DL><p></DL>"""
+    with open("/tmp/from-chrome.html", "w") as f:
+        f.write(page)
+    sh("mkdir -p /sdcard/Download")
+    adb("push", "/tmp/from-chrome.html", "/sdcard/Download/from-chrome.html")
+    sh("am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Download/from-chrome.html")
+    sh("content call --uri content://media/external/file --method scan_volume --arg external_primary")
+    time.sleep(2)
+
+    def settings(button):
+        tap("Menu")
+        tap("Settings")
+        scroll_to(button)
+        tap(button, wait=4)
+
+    def choose(name):
+        if not visible(name, True):  # it starts in Recent files, or where it was last
+            tap("Show roots", wait=1.5)
+            tap("Downloads", wait=2)
+        shot("picker")
+        tap(name, wait=3)
+
+    settings("Import bookmarks")
+    choose("from-chrome.html")
+    check("the import opens from the phone's files", sees("Import bookmarks", True))
+    back()
+    tap("Menu")
+    tap("Bookmarks")
+    shot("imported")
+    at = [t for t, _, _ in nodes() if t in ("Imported & kept", "Loose one", "Script")]
+    check("bookmarks are imported, the bar's first", at == ["Imported & kept", "Loose one"], str(at))
+    back()
+    settings("Export bookmarks")
+    shot("export")
+    tap("SAVE" if visible("SAVE", True) else "Save", wait=3)
+    out = sh("cat /sdcard/Download/jumpbox-bookmarks.html")
+    check("and exported", "<A HREF=\"http://10.0.2.2:8099/imported\" ADD_DATE=\"1700000000\">Imported &amp; kept</A>" in out, out[:600])
+    back()
+
+
 def tools(old):
     """Part 3: tab groups, recon and the proxy."""
     # --- groups
@@ -363,6 +476,8 @@ def tools(old):
         tap("Menu")
         tap("New tab", wait=1)
         go(SITE + page)
+    gestures(old)
+    go(SITE + "/three")
     tap("Tabs", wait=1.5)
     check("it says how to make a group", sees("Hold a tab"))
     tap("one title", long=True, top=True)
@@ -588,6 +703,14 @@ def updating(folder):
     tap("Bookmarks")
     check("and keeps bookmarks", sees("kept title"))
     back()
+    tap("Menu")
+    tap("New tab", wait=1.5)
+    check("it offers to show what changed", sees("Jumpbox was updated"))
+    tap("Jumpbox was updated", wait=1.5)
+    shot("news")
+    check("and does", sees("The first version for phones", exact=False) or scroll_to("0.7.0"))
+    back()
+    check("once", not visible("Jumpbox was updated"))
     settings_end()
     shot("update-done")
     tap("Check now", wait=4)
@@ -665,6 +788,7 @@ def browsing(old):
     tap("Bookmarks")
     check("bookmarks are kept", sees("bare title"))
     back()
+    bookmark_files()
     tap("Menu")
     tap("History")
     shot("history")
@@ -813,6 +937,7 @@ def main():
     time.sleep(4)
     shot("start")
     check("starts on the start page", sees("Search or enter address"))
+    check("a new copy has no news", not visible("Jumpbox was updated"))
     old = visible("WebView is out of date")  # the Android 10 emulator has one from 2019
     print("   outdated WebView:", old)
 

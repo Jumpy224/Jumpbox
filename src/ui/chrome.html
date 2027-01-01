@@ -58,6 +58,8 @@
   #proxy { height: 24px; padding: 0 9px; margin: 0 4px; border-radius: 7px; font-size: 11px; font-weight: 600; color: var(--muted); background: var(--hover); flex: none; }
   #update { height: 24px; padding: 0 10px; margin: 0 2px; border-radius: 7px; font-size: 11.5px; font-weight: 600; flex: none;
             color: var(--on-accent, #fff); background: var(--accent); }
+  #news { height: 24px; padding: 0 10px; margin: 0 2px; border-radius: 7px; font-size: 11.5px; font-weight: 600; flex: none;
+          color: var(--accent); background: var(--accent-soft); }
   #update.busy { color: var(--muted); background: var(--hover); }
   #update.bad { color: #fff; background: var(--bad); }
   #proxy:hover { background: var(--active); }
@@ -155,6 +157,7 @@
       <button class="icon-btn" id="star" title="Bookmark this page (Ctrl+D)"></button>
     </div>
     <button id="update" hidden></button>
+    <button id="news" title="Jumpbox was updated. See what changed." hidden>What's new</button>
     <button id="proxy" hidden>Proxy</button>
     <button class="icon-btn" id="shield" title="Ad blocker"><span class="badge" id="shieldcount"></span></button>
     <button class="icon-btn" id="dl" title="Downloads (Ctrl+J)"><span class="badge" id="dlcount"></span></button>
@@ -349,6 +352,7 @@
     up.title = U.state === 'failed' ? `${U.error}\nClick to try again.`
       : U.state === 'ready' ? `Jumpbox ${U.version} is installed. Click to restart now; your tabs come back.`
       : `Jumpbox ${U.version} is available. Click to install it.`;
+    $('#news').hidden = !S.news || !up.hidden;
     const px = $('#proxy'), P = S.proxy;
     px.hidden = !P.show;
     px.classList.toggle('on', P.on);
@@ -522,6 +526,7 @@
   $('#reload').onclick = () => send({ cmd: $('#reload').dataset.loading ? 'stop' : 'reload' });
   $('#home').onclick = () => send({ cmd: 'home' });
   $('#update').onclick = () => send({ cmd: 'update' });
+  $('#news').onclick = () => send({ cmd: 'news' });
   $('#proxy').onclick = () => send({ cmd: 'proxy' });
   $('#star').onclick = () => send({ cmd: 'bookmark' });
   $('#zoom').onclick = () => send({ cmd: 'zoom_reset' });
