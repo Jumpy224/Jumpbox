@@ -127,7 +127,9 @@ class PullDown(c: Context, private val ui: Ui) : FrameLayout(c) {
         if (!possible || asked || lastY <= fromY || width == 0 || height == 0) return
         asked = true
         val now = gesture
-        mayPull(fromX / width, fromY / height) { if (it && possible && now == gesture) edge = lastY }
+        // Counted from here, so a page that takes its time to answer doesn't make the pull longer.
+        val from = lastY
+        mayPull(fromX / width, fromY / height) { if (it && possible && now == gesture) edge = from }
     }
 
     // The page asks to keep the gesture as soon as it scrolls. It only loses one it can't use.

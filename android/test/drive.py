@@ -401,6 +401,7 @@ def gestures(old):
 
     def pulls(path, start=.3, end=.75, ms=500):
         """Does this movement load the page again?"""
+        time.sleep(1.5)  # drawn, not just loaded
         before = requests.count(path)
         sh(f"input swipe {width // 2} {int(height * start)} {width // 2} {int(height * end)} {ms}")
         until(lambda: requests.count(path) > before, 2.5)
@@ -408,7 +409,6 @@ def gestures(old):
         return requests.count(path) - before
 
     go(SITE + "/short")
-    time.sleep(2)  # drawn, not just loaded
     got = [pulls("/short") for _ in range(3)]
     shot("pulled")
     check("pulling down refreshes, once", got == [1, 1, 1], str(got))
