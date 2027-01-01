@@ -424,34 +424,6 @@ def gestures(old):
         time.sleep(.5)
         return requests.count(path) - before
 
-    for n in range(12):
-        # What came before it when it failed: dragging, typing, and a new page.
-        if n % 3 != 2:
-            drag(far)
-            drag(-far)
-        if n % 3 != 1:
-            tap("Address bar", wait=1.5)
-            shot("typing")
-            box("Edit address")
-            sh("input keyevent ENTER")
-            time.sleep(2)
-            sees("three", True)
-        go(SITE + "/short")
-        time.sleep(1.5)
-        sh("logcat -c")
-        before, t = requests.count("/short"), time.time()
-        sh(f"input swipe {width // 2} {int(height * .3)} {width // 2} {int(height * .75)} 500")
-        took = time.time() - t
-        came = until(lambda: requests.count("/short") > before, 9)
-        late = time.time() - t
-        time.sleep(1)
-        lines = [l.split("JumpboxPull: ")[-1].strip() for l in sh("logcat -d -s JumpboxPull").splitlines() if "JumpboxPull: " in l]
-        print(f"@@pull n={n} refreshed={bool(came)} swipe={took:.1f}s request={late:.1f}s " + " | ".join(lines[:5] + lines[-3:]))
-        if not came:
-            shot(f"nopull{n}")
-            print("@@log " + " ~ ".join(sh("logcat -d -t 60").splitlines()[-60:])[:6000])
-        go(SITE + "/three")
-
     go(SITE + "/short")
     got = [pulls("/short") for _ in range(3)]
     shot("pulled")
