@@ -204,13 +204,12 @@ class MainActivity : Activity() {
         pill = ui.row(security).apply {
             background = ui.press(ui.round(colors.surface, 22))
             setPadding(ui.dp(12), 0, ui.dp(12), 0)
-            val names = FrameLayout(context).apply {
-                addView(address, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
-                addView(beside, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            // All in the same place, so each has the whole width when it's the one that shows.
+            val place = FrameLayout(context).apply {
+                for (v in listOf(address, beside, edit)) addView(v, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             }
-            addView(names, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f).apply { marginStart = ui.dp(8) })
-            addView(edit, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f).apply { marginStart = ui.dp(8) })
-            setOnClickListener { startEditing() }
+            addView(place, LinearLayout.LayoutParams(0, MATCH_PARENT, 1f).apply { marginStart = ui.dp(8) })
+            setOnClickListener { if (!sliding) startEditing() }
         }
         security.layoutParams = ui.lp(17, 17)
 

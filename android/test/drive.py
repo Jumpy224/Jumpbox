@@ -160,6 +160,11 @@ def find(label, exact=True, top=False):
             return ((b[0] + b[2]) // 2, (b[1] + b[3]) // 2)
 
 
+def box(label):
+    """Where something is: left, top, right, bottom."""
+    return next((b for text, desc, b in nodes() if label in (text, desc) and b[2] > b[0]), None)
+
+
 def tap(label, exact=True, wait=.7, long=False, top=False):
     at = None
     for _ in range(5):
@@ -398,6 +403,15 @@ def gestures(old):
     drag(-far)
     drag(-far)
     check("all the way back", sees("three", True))
+
+    shown = box("Address bar")
+    tap("Address bar", wait=1.5)
+    shot("typing")
+    typing = box("Edit address")
+    check("typing an address gets the whole bar", shown and typing and (shown[0], shown[2]) == (typing[0], typing[2]), f"{shown} {typing}")
+    sh("input keyevent ENTER")
+    time.sleep(2)
+    check("and goes there", sees("three", True))
 
     def pulls(path, start=.3, end=.75, ms=500):
         """Does this movement load the page again?"""
