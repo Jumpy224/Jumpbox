@@ -130,8 +130,11 @@ def choose_file(path):
         write(str(path))
         if until(lambda: str(path) in words(), 2):
             break
-    key("Return")
-    until(lambda: not button(), 5)
+    for _ in range(3):  # the first one may only close the list of suggestions
+        key("Return")
+        if until(lambda: not button(), 3):
+            return
+    raise Exception("the file chooser stays open")
 
 
 def bookmarks():

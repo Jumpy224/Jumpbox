@@ -11,7 +11,7 @@ computer or just a phone.
 - See what changed after an update, right in Jumpbox.
 
 ### Linux
-- There's now a .deb for Kubuntu, Ubuntu, Linux Mint and Debian. It installs with a double-click and still updates from the button in Jumpbox.
+- There's now a .deb for Kubuntu, Ubuntu, Linux Mint and Debian. It installs with a double-click, and still updates from the button in Jumpbox after asking for your password.
 
 ### Android
 - Swipe the address bar left or right to change tabs.
