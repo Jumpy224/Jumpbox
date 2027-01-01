@@ -23,6 +23,7 @@ SITE = "http://10.0.2.2:8099"
 PART = next((a[7:] for a in sys.argv if a.startswith("--part=")), "all")  # to share the work between phones
 QUICK = "--quick" in sys.argv  # the everyday checks only: see .github/workflows/android.yml
 reports, requests, failed, agents, hints, missed = [], [], [], [], [], []
+timed = []
 
 PAGE = """<!doctype html><meta name=viewport content="width=device-width"><title>%s</title>
 <style>%s</style><h1>%s</h1><p><a id=a href="/second">Second page</a></p>
@@ -48,6 +49,7 @@ PULL = {
 class Site(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         requests.append(self.path)
+        timed.append((time.time(), self.path))
         url = urllib.parse.urlparse(self.path)
         kind, extra = "text/html", []
         if url.path == "/report":
@@ -376,6 +378,49 @@ def scroll_to(label, tries=6):
         sh("input swipe 500 1500 500 700 300")
         time.sleep(.6)
     return False
+
+
+def hunt():
+    """Temporary: the same steps as the test, over and over, to catch the pull that does nothing."""
+    width, height = map(int, re.findall(r"(\d+)x(\d+)", sh("wm size"))[-1])
+    end = time.time() + 900
+    n = 0
+    while time.time() < end:
+        n += 1
+        sh(f"pm clear {PKG}; am start -W -n {PKG}/io.github.jumpy224.jumpbox.MainActivity")
+        time.sleep(4)
+        for page in ("/one", "/two", "/three"):
+            if page != "/one":
+                tap("Menu")
+                tap("New tab", wait=1)
+            go(SITE + page)
+        x, y = find("Address bar", True)
+        for by in (width // 2, -width // 2):
+            sh(f"input swipe {x - by // 2} {y} {x + by // 2} {y} 250")
+            time.sleep(1.2)
+        tap("Address bar", wait=1.5)
+        shot("typing")
+        box("Edit address")
+        sh("input keyevent ENTER")
+        time.sleep(2)
+        sees("three", True)
+        go(SITE + "/short")
+        got = []
+        for _ in range(3):
+            time.sleep(1.5)
+            before, t = requests.count("/short"), time.time()
+            sh(f"input swipe {width // 2} {int(height * .3)} {width // 2} {int(height * .75)} 500")
+            until(lambda: requests.count("/short") > before, 2.5)
+            time.sleep(.5)
+            got.append(requests.count("/short") - before)
+            if len(got) == 1:
+                mark = t
+        print(f"@@hunt {n} {got}", flush=True)
+        if got != [1, 1, 1]:
+            print("@@server " + " ".join(f"{at - mark:+.2f}{p}" for at, p in timed[-14:]))
+            lines = [l for l in sh("logcat -d -v time -s JumpboxPull").splitlines() if "JumpboxPull" in l]
+            keep = [i for i, l in enumerate(lines) if "ask " in l][-3:]
+            print("@@app " + " | ".join(re.sub(r"^\S+ (\S+) .*?: ", r"\1 ", l) for l in lines[keep[0]:] if keep)[:5000])
 
 
 def gestures(old):
@@ -958,6 +1003,8 @@ def main():
     old = visible("WebView is out of date")  # the Android 10 emulator has one from 2019
     print("   outdated WebView:", old)
 
+    hunt()
+    sys.exit(0)
     if PART in ("1", "all"):
         browsing(old)
     if PART in ("2", "all"):
