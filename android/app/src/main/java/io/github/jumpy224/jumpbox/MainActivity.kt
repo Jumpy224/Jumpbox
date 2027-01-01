@@ -271,8 +271,8 @@ class MainActivity : Activity() {
         }
 
         around = PullDown(this, ui).apply {
-            canPull = { log("ask editing=$editing same=${content.getChildAt(0) === active?.web} up=${active?.web?.canScrollVertically(-1)} y=${active?.web?.scrollY} url=${active?.web?.url} progress=${active?.web?.progress}"); active?.web?.let { content.getChildAt(0) === it && !editing && !it.canScrollVertically(-1) } == true }
-            onRefresh = { active?.let { log("reload ${it.url} web=${it.web?.url} progress=${it.web?.progress} scroll=${it.web?.scrollY} error=${it.error}"); reload(it) } }
+            canPull = { active?.web?.let { content.getChildAt(0) === it && !editing && !it.canScrollVertically(-1) } == true }
+            onRefresh = { active?.let { reload(it) } }
             mayPull = { x, y, answer ->
                 // Sites can say they don't want this. And before about 2020, WebView also called it
                 // the top of the page when a list inside it was being scrolled.

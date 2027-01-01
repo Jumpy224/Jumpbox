@@ -113,6 +113,7 @@ class PullDown(c: Context, private val ui: Ui) : FrameLayout(c) {
     private var lastY = 0f
     private var possible = false
     private var asked = false
+    private var lifted = false
     private var gesture = 0
     /** Where the finger was when the page had nowhere left to go. */
     private var edge: Float? = null
@@ -122,26 +123,32 @@ class PullDown(c: Context, private val ui: Ui) : FrameLayout(c) {
     /** On top of whatever was added before. */
     fun addBadge() = addView(badge, LayoutParams(size.toInt(), size.toInt(), Gravity.TOP or Gravity.CENTER_HORIZONTAL))
 
-    private var began = 0L
-    fun log(what: String) { android.util.Log.d("JumpboxPull", "$what +${android.os.SystemClock.uptimeMillis() - began} y=$lastY") }
-
     /** From [PageView]. It comes a little after the movement it's about. */
     fun pageIsAtTop() {
-        log("over possible=$possible asked=$asked")
         if (!possible || asked || lastY <= fromY || width == 0 || height == 0) return
         asked = true
         val now = gesture
         // All of it was a pull: the page was at its top from the start. Counting from there means
         // that a page that's slow to say so doesn't make the pull any longer.
         val from = fromY + slop
-        mayPull(fromX / width, fromY / height) { log("answer $it possible=$possible same=${now == gesture}"); if (it && possible && now == gesture) edge = from }
+        mayPull(fromX / width, fromY / height) {
+            if (it && possible && now == gesture) {
+                edge = from
+                if (lifted) flicked()
+            }
+        }
+    }
+
+    /** The finger was gone before the page had answered. A quick pull counts just the same. */
+    private fun flicked() {
+        possible = false
+        if ((lastY - (edge ?: return)) / 2 >= enough) onRefresh()
     }
 
     // The page asks to keep the gesture as soon as it scrolls. It only loses one it can't use.
     override fun requestDisallowInterceptTouchEvent(no: Boolean) {}
 
     override fun onInterceptTouchEvent(e: MotionEvent): Boolean {
-        if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) log("up, never pulled")
         when (e.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 fromX = e.x
@@ -149,16 +156,15 @@ class PullDown(c: Context, private val ui: Ui) : FrameLayout(c) {
                 lastY = e.y
                 edge = null
                 asked = false
+                lifted = false
                 gesture++
                 pulling = false
                 possible = canPull()
-                began = android.os.SystemClock.uptimeMillis()
-                log("down possible=$possible")
             }
-            MotionEvent.ACTION_POINTER_DOWN -> possible = false
+            MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> possible = false
+            MotionEvent.ACTION_UP -> lift(e)
             MotionEvent.ACTION_MOVE -> {
                 lastY = e.y
-                log("move edge=$edge")
                 // Scrolled first: coming back to the top isn't asking for a refresh.
                 if (e.y < fromY - slop) possible = false
                 if (possible && edge != null && e.y - fromY > slop && e.y - fromY > 2 * abs(e.x - fromX)) {
@@ -166,7 +172,7 @@ class PullDown(c: Context, private val ui: Ui) : FrameLayout(c) {
                     ready = false
                     badge.animate().cancel()
                     icon.animate().cancel()
-                    pull(0f)
+                    pull(far(e))
                     badge.visibility = View.VISIBLE
                 }
             }
@@ -174,17 +180,29 @@ class PullDown(c: Context, private val ui: Ui) : FrameLayout(c) {
         return pulling
     }
 
+    private fun lift(e: MotionEvent) {
+        lastY = e.y
+        lifted = true
+        if (e.y - fromY <= 2 * abs(e.x - fromX)) possible = false
+        if (possible && edge != null) flicked()
+    }
+
     @SuppressLint("ClickableViewAccessibility") // there's a Reload button for everyone who can't do this
     override fun onTouchEvent(e: MotionEvent): Boolean {
         if (!pulling) return false
-        if (e.actionMasked == MotionEvent.ACTION_UP) log("up pulled ready=$ready")
         when (e.actionMasked) {
-            MotionEvent.ACTION_MOVE -> pull((e.y - (edge ?: e.y)) / 2)
+            MotionEvent.ACTION_MOVE -> pull(far(e))
             MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL -> drop(false)
-            MotionEvent.ACTION_UP -> drop(ready)
+            MotionEvent.ACTION_UP -> {
+                // A quick one can end further than the last movement that was reported.
+                pull(far(e))
+                drop(ready)
+            }
         }
         return true
     }
+
+    private fun far(e: MotionEvent) = (e.y - (edge ?: e.y)) / 2
 
     private fun pull(by: Float) {
         val far = by.coerceIn(0f, enough * 1.4f)
