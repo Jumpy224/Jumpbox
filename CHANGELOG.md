@@ -6,6 +6,8 @@ computer or just a phone.
 
 ## Next
 
+## 0.9.0 (2 January 2027)
+
 ### Everyone
 - Bring your bookmarks with you: import them from Chrome, Firefox or any other browser, and export them to move them somewhere else.
 - See what changed after an update, right in Jumpbox.
